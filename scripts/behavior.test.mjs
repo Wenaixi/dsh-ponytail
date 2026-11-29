@@ -2494,3 +2494,25 @@ test('C36 宿主版本兼容性判定: engines.dsh 与 peerDependencies 覆盖 D
   assert.equal(hostSatisfiesRange('0.2.2', peerSkill), true)
 })
 
+
+test('settings sink 能读到绕过本 sink 的外部写入（官方设置面板路径）', async () => {
+  const { createSettingsSink } = await import('../lib/ponytail-settings.js')
+  // store 是「磁盘真值」，describe 每次现读它——模拟官方 describe 的实时投影语义。
+  const store = { defaultMode: 'full', disabledSkills: [] }
+  const settings = {
+    mutate: async () => ({ ns: 'ponytail', revision: 1, value: { ...store }, base: {}, user: { ...store } }),
+    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 9, value: { ...store } }] }),
+  }
+  const sink = createSettingsSink({ settings }, 'ponytail')
+  // 构造时读过一次，此时 mirror 里 disabledSkills 是空。
+  assert.deepEqual(sink.readDisabled(), [], '初始为空');
+
+  // 外部写入：官方设置面板走 ctx.configForms.get('ponytail').mutate(...)，
+  // 根本不经过本 sink 的 write()。这里直接改 store 来模拟那次写入。
+  store.disabledSkills = ['ponytail-audit']
+  store.defaultMode = 'lite'
+
+  // 关键断言：读路径必须现读 describe，而不是返回构造时的陈旧镜像。
+  assert.deepEqual(sink.readDisabled(), ['ponytail-audit'], '外部写入后必须能读到新值')
+  assert.equal(sink.readDefaultMode(), 'lite', '外部写入后读到新档位')
+})

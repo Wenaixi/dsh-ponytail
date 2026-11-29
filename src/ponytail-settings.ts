@@ -93,7 +93,14 @@ export function createSettingsSink(
   const service: SettingsLike = provided
   const logger = options.logger
 
-  // 本地镜像：启动时读一次 describe，之后跟随自己的写入（乐观更新）。
+  // 本地镜像只用于 write() 的乐观更新与 revision 跟踪，不再作为读取真源。
+  //
+  // 曾经 readDefaultMode / readDisabled 直接读 mirror，于是「启动时 describe
+  // 一次、之后只跟随自己的写入」——而官方设置面板的写入走的是
+  // ctx.configForms.get('ponytail').mutate(...)，根本不经过本 sink，
+  // 结果 mirror 永不刷新：用户改了技能开关，插件侧读到的还是启动那一刻的值。
+  // describe() 本来就是实时投影（每次调用都重新读取当前配置），所以读路径
+  // 改为每次现读，删掉那层陈旧的缓存。
   let mirror: Record<string, unknown> = {}
   let revision = 0
   try {
@@ -102,6 +109,25 @@ export function createSettingsSink(
     revision = row.revision
   } catch {
     mirror = {}
+  }
+
+  /**
+   * 现读一份最新配置值。describe 不可用或抛错时回退到本地镜像，
+   * 保证在没有 settings 投影的组合里仍能工作。
+   */
+  function currentValue(): Record<string, unknown> {
+    try {
+      const row = namespaceOf(service.describe(), namespace)
+      // 只有确实读到了这个命名空间（value 非空）才同步镜像与 revision，
+      // 避免 describe 暂时看不到该 ns 时把已知配置误清成空对象。
+      if (Object.keys(row.value).length > 0) {
+        mirror = row.value
+        revision = row.revision
+      }
+      return mirror
+    } catch {
+      return mirror
+    }
   }
 
   function write(ops: ConfigWriteOp[]): void {
@@ -123,11 +149,11 @@ export function createSettingsSink(
 
   return {
     readDefaultMode(): RuntimeMode {
-      const raw = mirror['defaultMode']
+      const raw = currentValue()['defaultMode']
       return typeof raw === 'string' ? (normalizeMode(raw) ?? DEFAULT_MODE) : DEFAULT_MODE
     },
     readDisabled(): string[] {
-      const raw = mirror['disabledSkills']
+      const raw = currentValue()['disabledSkills']
       return Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : []
     },
     writeDefaultMode(mode: string): RuntimeMode | null {
