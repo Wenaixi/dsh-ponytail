@@ -715,7 +715,7 @@ test('C4 一致性: apply patch 大写变体归一为小写且 flag 落合法档
   let sectionText = null
   const ctx = {
     on: () => {},
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return () => { if (typeof d === 'function') d(); }; },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: (s) => { sectionText = s.text } },
@@ -750,7 +750,7 @@ test('C4 生产接线: section 使用唯一提示词出口并按需同步外部 
   let sectionText
   const ctx = {
     on: () => {},
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return () => { if (typeof d === 'function') d(); }; },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: (section) => { sectionText = section.text } },
@@ -1853,7 +1853,7 @@ test('C19 零缓存破坏: 会话内切档绝不改变 SystemPrompt 前缀（100
   const handlers = {}
   const ctx = {
     on: (ev, h) => { handlers[ev] = h },
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return () => { if (typeof d === 'function') d(); }; },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: (s) => { sectionFn = s.text } },
@@ -1922,7 +1922,7 @@ test('C21 全局修改隔离: 全局改默认档不影响已存在会话的前�
   const handlers = {}
   const ctx = {
     on: (ev, h) => { handlers[ev] = h },
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return () => { if (typeof d === 'function') d(); }; },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: (s) => { sectionFn = s.text } },
@@ -2025,7 +2025,7 @@ test('C24 双通道识别: scope.session.id 兜底通道能正确识别会话并
   let sectionFn
   const ctx = {
     on: () => {},
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return () => { if (typeof d === 'function') d(); }; },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: (s) => { sectionFn = s.text } },
