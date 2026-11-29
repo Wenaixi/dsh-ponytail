@@ -64,7 +64,7 @@ export interface PonytailConfigSink {
 function namespaceOf(
   describeResult: unknown,
   namespace: string,
-): { revision: number; value: Record<string, unknown> } {
+): { found: boolean; revision: number; value: Record<string, unknown> } {
   const namespaces = (
     Array.isArray(describeResult)
       ? describeResult
@@ -74,7 +74,9 @@ function namespaceOf(
   const value = row?.value !== null && typeof row?.value === 'object'
     ? (row.value as Record<string, unknown>)
     : {}
-  return { revision: row?.revision ?? 0, value }
+  // found 与 value 是否为空是两个事实：「命名空间不在投影里」和「命名空间存在
+  // 但用户刚把字段全清空了」必须分开——后者是合法的空配置，不能回退到旧镜像。
+  return { found: row !== undefined, revision: row?.revision ?? 0, value }
 }
 
 export interface SettingsSinkOptions {
@@ -103,6 +105,9 @@ export function createSettingsSink(
   // 改为每次现读，删掉那层陈旧的缓存。
   let mirror: Record<string, unknown> = {}
   let revision = 0
+  // 飞行中的 mutate 数量。>0 时 currentValue() 优先信乐观镜像：mutate 是异步的，
+  // 发出后到落地前 describe() 仍是旧值，若在这个窗口现读会把刚写的值冲掉。
+  let pendingWrites = 0
   try {
     const row = namespaceOf(service.describe(), namespace)
     mirror = row.value
@@ -112,18 +117,23 @@ export function createSettingsSink(
   }
 
   /**
-   * 现读一份最新配置值。describe 不可用或抛错时回退到本地镜像，
-   * 保证在没有 settings 投影的组合里仍能工作。
+   * 现读一份最新配置值。describe 不可用、抛错、或投影里根本没有本命名空间时
+   * 回退到本地镜像，保证在没有 settings 投影的组合里仍能工作。
+   *
+   * 注意两个易错点：
+   * 1. 「找不到该 ns」与「找到但值为空」必须分开。用户点「恢复默认」把字段
+   *    全部 unset 后，value 就是合法空对象；若把它当成「没读到」而沿用旧镜像，
+   *    插件侧会一直认为配置还是旧的——正好是这次修复要消灭的那类静默失效。
+   * 2. mutate 是异步的，发出后到落地前 describe 仍是旧值。这个窗口内必须优先
+   *    信乐观镜像，否则「点了禁用但当前轮不生效」。
    */
   function currentValue(): Record<string, unknown> {
+    if (pendingWrites > 0) return mirror
     try {
       const row = namespaceOf(service.describe(), namespace)
-      // 只有确实读到了这个命名空间（value 非空）才同步镜像与 revision，
-      // 避免 describe 暂时看不到该 ns 时把已知配置误清成空对象。
-      if (Object.keys(row.value).length > 0) {
-        mirror = row.value
-        revision = row.revision
-      }
+      if (!row.found) return mirror
+      mirror = row.value
+      revision = row.revision
       return mirror
     } catch {
       return mirror
@@ -133,6 +143,7 @@ export function createSettingsSink(
   function write(ops: ConfigWriteOp[]): void {
     // 先更新本地镜像再发请求：调用方拿到的同步返回值与 UI 显示都以此为准。
     mirror = applyOps(mirror, ops)
+    pendingWrites += 1
     void service
       .mutate(namespace, ops, revision)
       .then((response) => {
@@ -141,9 +152,12 @@ export function createSettingsSink(
       })
       .catch((error: unknown) => {
         // 写入被宿主拒绝（schema 校验、上层补丁覆盖、revision 冲突）时如实记录。
-        // 不抛给同步调用方：命令层没有 await 链可走，抛出只会变成未处理拒绝；
-        // 面板侧下一次 describe 会带回服务端真值并覆盖乐观值。
+        // 不抛给同步调用方：命令层没有 await 链可走，抛出只会变成未处理拒绝。
+        // 乐观镜像此刻已经错了，下一次 describe 会把服务端真值带回来。
         logger?.warn(`[ponytail] 配置写入被拒（下次读取会带回真实值）：${String(error)}`)
+      })
+      .finally(() => {
+        pendingWrites -= 1
       })
   }
 

@@ -2516,3 +2516,41 @@ test('settings sink 能读到绕过本 sink 的外部写入（官方设置面板
   assert.deepEqual(sink.readDisabled(), ['ponytail-audit'], '外部写入后必须能读到新值')
   assert.equal(sink.readDefaultMode(), 'lite', '外部写入后读到新档位')
 })
+
+test('settings sink: 配置被清空时读回空值，不回退旧镜像', async () => {
+  const { createSettingsSink } = await import('../lib/ponytail-settings.js')
+  // 构造时 disabledSkills 非空
+  const store = { defaultMode: 'full', disabledSkills: ['ponytail-audit'] }
+  const settings = {
+    mutate: async () => ({ ns: 'ponytail', revision: 1, value: { ...store }, base: {}, user: { ...store } }),
+    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 5, value: { ...store } }] }),
+  }
+  const sink = createSettingsSink({ settings }, 'ponytail')
+  assert.deepEqual(sink.readDisabled(), ['ponytail-audit'])
+
+  // 模拟用户点「恢复默认」：命名空间仍在投影里，但值被清空成 {}。
+  // 旧实现用「value 键数为 0」判断「没读到」，会一直返回旧值。
+  Object.keys(store).forEach((k) => delete store[k])
+
+  assert.deepEqual(sink.readDisabled(), [], '清空后必须读到空列表，而不是旧镜像')
+  assert.equal(sink.readDefaultMode(), 'full', 'defaultMode 缺失时回落到内置兜底而非旧值')
+})
+
+test('settings sink: 写入后立即读，返回乐观值而非 describe 的旧值', async () => {
+  const { createSettingsSink } = await import('../lib/ponytail-settings.js')
+  // describe 永远返回旧 store（模拟 mutate 还没落地）
+  const store = { defaultMode: 'full', disabledSkills: [] }
+  let release
+  const gate = new Promise((r) => { release = r })
+  const settings = {
+    mutate: async () => { await gate; return { ns: 'ponytail', revision: 1, value: { ...store }, base: {}, user: { ...store } } },
+    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 3, value: { ...store } }] }),
+  }
+  const sink = createSettingsSink({ settings }, 'ponytail')
+  sink.writeDisabled(['ponytail-audit'])
+
+  // mutate 还在飞：此刻 describe 仍是旧值，但读取必须返回刚写入的乐观值，
+  // 否则「点了禁用但当前轮不生效」。
+  assert.deepEqual(sink.readDisabled(), ['ponytail-audit'], '写入后应立即可读到新值')
+  release()
+})
