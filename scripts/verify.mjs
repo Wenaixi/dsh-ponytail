@@ -208,6 +208,29 @@ if (clientArtifact.includes('import.meta') || clientArtifact.includes('process.'
   console.log('[verify] ✓ lib/client.js 无 Node API 残留（import.meta/process.）')
 }
 
+// 客户端产物的 require 目标必须全在 dsh.client.inject ∪ peerDependencies 里。
+// 上一次真实事故：lib/client.js 直接 require("@deepseek-ai/dsh-client-ui-primitives")，
+// 而 package.json 的 inject 只声明了 locale 与 ui-settings —— 宿主把浏览器模块表
+// 收窄时，这个 require 会抛错、整个 client factory 加载失败，配置面板静默消失。
+{
+  const clientPkg = JSON.parse(await readFile(join(rootDir, 'package.json'), 'utf8'))
+  const declared = new Set([
+    ...((clientPkg.dsh?.client?.inject) ?? []),
+    ...Object.keys(clientPkg.peerDependencies ?? {}),
+    ...Object.keys(clientPkg.dependencies ?? {}),
+  ])
+  const required = [...clientArtifact.matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1])
+  const missing = [...new Set(required)].filter((name) => !declared.has(name))
+  if (missing.length > 0) {
+    console.error(
+      `[verify] FAIL: lib/client.js require 了未声明的包（须补进 dsh.client.inject 或 peerDependencies）：${missing.join(', ')}`,
+    )
+    ok = false
+  } else {
+    console.log('[verify] ✓ lib/client.js 的 require 目标全部已在 dsh.client.inject / peer 中声明')
+  }
+}
+
 
 // 技能描述单一真源反向断言：描述只能来自 skills/descriptions.{lang}.json，
 // 出现「懒人模式本体」等硬编码短摘要即失败（防漂移回潮）。

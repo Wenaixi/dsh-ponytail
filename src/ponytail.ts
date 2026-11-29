@@ -374,12 +374,17 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
 
   // Always-on 注入：systemPrompt section（order: 50 位于 persona 与工具之间）
   // 经高阶出口 renderPromptSection 统一处理会话基线锁定（ADR-0012）与无状态直读（ADR-0003）
+  //
+  // section() 返回 disposer，必须绑到 fiber 上：直接丢弃时，热重载或同进程二次
+  // apply 会累积同名 ponytail 段（重复注入），卸载也无法还原 prompt 段。
   const systemPrompt = (ctx as unknown as { systemPrompt: { section: (section: { name: string; order: number; text: string | ((context?: unknown) => string) }) => () => void } }).systemPrompt
-  systemPrompt.section({
-    name: 'ponytail',
-    order: 50,
-    text: (context?: unknown) => renderPromptSection(skillDir, state, context),
-  })
+  ctx.effect(() =>
+    systemPrompt.section({
+      name: 'ponytail',
+      order: 50,
+      text: (context?: unknown) => renderPromptSection(skillDir, state, context),
+    }),
+  )
 
   // 轮次协作者深模块：完整封装指令路由、waterfall 穿透、变动对比、原地通知替换与发射标记
   const coordinator = createTurnCoordinator({
@@ -408,7 +413,10 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
     coordinator.handleSessionEvent(session, event)
   })
 
-  // 子 agent 注入：对齐 ponytail-subagent.js 的 PONYTAIL_SUBAGENT_MATCHER
+  // 子 agent 诊断：对齐 ponytail-subagent.js 的 PONYTAIL_SUBAGENT_MATCHER。
+  // 注意：本插件对子 agent 与主 agent 一视同仁，不做差异化注入；这个环境变量
+  // 只用于在日志里标记「这次创建的是子 agent」，便于排查「为什么子 agent 也
+  // 拿到了完整梯子」。此前 subagentRe 编译后从未被 .test() 调用，匹配形同虚设。
   const subagentMatcherEnv = process.env['PONYTAIL_SUBAGENT_MATCHER']
   let subagentRe: RegExp | null = null
   if (subagentMatcherEnv) {
@@ -425,14 +433,20 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
   // source 仅 startup|resume 触发对齐，clear|compact 不动作；本监听整体包 try/catch（agent/created 为 serial 模式，坏监听器会失败整个 agent 创建）
   anyCtx.on('agent/created', (...args: unknown[]) => {
     try {
-      const [payload] = args as [{ agent: { id: unknown; session?: { id?: string } }; source: string }]
+      const [payload] = args as [
+        { agent: { id: unknown; session?: { id?: string } }; source: string; signal?: AbortSignal },
+      ]
+      // agent/created 是 serial 监听：取消后仍被调度时，接下来的写盘/快照都是
+      // 无用功，入口处直接放行即可（不影响 agent 创建本身）。
+      if (payload.signal?.aborted === true) return
       const sessId = payload.agent?.session?.id
       if (sessId) {
         state.getSession(sessId) // 首次调用即完成基线快照锁定
       }
-      if (subagentRe) {
+      if (subagentRe !== null && subagentRe.test(String(payload.agent.id))) {
         ctx.logger.debug(
-          `[ponytail] 子智能体已创建：${String(payload.agent.id)} — 匹配器：${subagentMatcherEnv}`,
+          `[ponytail] 子智能体已创建：${String(payload.agent.id)} — ` +
+            `ponytail 对子/主 agent 一视同仁，不做差异化注入`,
         )
       }
       if (payload.source === 'startup' || payload.source === 'resume') {
