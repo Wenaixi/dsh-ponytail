@@ -2554,3 +2554,33 @@ test('settings sink: 写入后立即读，返回乐观值而非 describe 的旧�
   assert.deepEqual(sink.readDisabled(), ['ponytail-audit'], '写入后应立即可读到新值')
   release()
 })
+
+test('renderPromptSection: 禁用主技能 ponytail 时输出零注入', () => {
+  // 业务规则「禁用主技能 → 关闭整个梯子」曾收敛成 isMainSkillDisabled 单一导出，
+  // 但收敛时丢了调用点，只剩测试在调。本用例盯住接线是否真的存在。
+  let mockVal = 'lite'
+  const mockSink = {
+    readDisabled: () => ['ponytail'],
+    readDefaultMode: () => 'lite',
+    writeDisabled: () => {},
+    writeDefaultMode: () => {},
+    reset: () => {},
+  }
+  const state = createPonytailState({
+    storage: { read: () => mockVal, write: (m) => { mockVal = m }, clear: () => {} },
+    sink: mockSink,
+  })
+
+  assert.equal(
+    renderPromptSection(skillDir, state),
+    '',
+    '主技能被禁用时必须返回空串，不做任何注入',
+  )
+
+  // 反向验证：把主技能从禁用列表移除后必须恢复注入，
+  // 否则上面的空串可能只是「模式为 off」之类的巧合。
+  mockSink.readDisabled = () => []
+  state.setDisabledSkills([])
+  const restored = renderPromptSection(skillDir, state)
+  assert.match(restored, /PONYTAIL active - level:/)
+})
