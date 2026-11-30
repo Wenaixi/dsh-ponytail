@@ -1,4 +1,5 @@
 import type { PonytailState } from './ponytail-state.js'
+import { isMainSkillDisabled } from './ponytail-state.js'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DEFAULT_MODE, normalizeMode, resolveSessionId } from './ponytail-config.js'
@@ -104,6 +105,17 @@ export function renderPromptSection(
     // ignore
   }
   state.syncFromFile()
+
+  // 禁用主技能 ponytail = 关闭整个梯子注入。
+  // 这条业务规则曾由 ponytail-http 的 POST 两个分支各自实现，后来收敛成
+  // isMainSkillDisabled 单一导出——但收敛时把调用点一起丢了，函数只剩测试
+  // 在调，规则从未生效。这里接回来：用户关掉主技能就该看到零注入。
+  // 注意必须放在最前：一旦命中就直接返回空串，不再读会话基线与模式。
+  try {
+    if (isMainSkillDisabled(state.getDisabledSkills())) return ''
+  } catch {
+    // 读 disabled 失败不阻断渲染，退回原有行为
+  }
 
   // 提取会话目标（单一真源接缝，消除跨模块重复探针）
   const sessionId = resolveSessionId(context)
