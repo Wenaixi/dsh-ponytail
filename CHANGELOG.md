@@ -6,6 +6,47 @@
 
 ## [Unreleased]
 
+## [5.6.8] - 2026-12-04
+
+### Fixed
+
+- **技能开关在设置面板改动后不生效**：`createSettingsSink` 在构造时把
+  `describe()` 的结果冻结进 mirror，而官方面板的写入走
+  `ctx.configForms.get('ponytail').mutate(...)`，完全绕过 sink，mirror 永不刷新。
+  表现为「在设置里关掉某个技能，当前会话仍旧注入它的正文」。读路径改为每次现读
+  `describe()`，镜像降级为兜底。
+- **用户清空配置后读回旧值**：修上一个问题时引入的 `Object.keys(row.value).length > 0`
+  守卫把「用户主动清空」误判成「没读到」，于是回退镜像、返回被清空前的旧配置。
+  `namespaceOf` 增加 `found` 标志，只在命名空间确实缺席时才回退。
+- **写入尚未落地时被 `describe()` 的旧值覆盖**：`mutate` 是异步的，发出后到落地前
+  `describe()` 仍返回旧值，导致「刚点了禁用、当前轮却不生效」。增加 `pendingWrites`
+  计数，存在未落地写入时优先信乐观镜像。
+- **「禁用主技能」这条业务规则从未生效**：注释写明它是关闭整个梯子注入的唯一实现，
+  但收敛成 `isMainSkillDisabled` 单一导出时把调用点丢了，全仓只有测试在调它。
+  `renderPromptSection` 最前处重新接线，用户关掉主技能即得到零注入。
+- **`systemPrompt.section()` 返回的 disposer 被丢弃**：热重载或同进程二次 apply 会
+  累积同名 ponytail 段（重复注入），卸载也无法还原。改为 `ctx.effect(() => ...)`
+  把 disposer 绑定到 fiber。
+- **`subagentRe` 编译后从未调用 `.test()`**：匹配形同虚设。改为真正调用，命中时输出
+  诊断日志；顺带补 `agent/created` 的 `signal.aborted` 早退。
+- **`dsh.client.inject` 缺 `@deepseek-ai/dsh-client-ui-primitives`**：`lib/client.js`
+  首行就 require 它，但没在 manifest 里声明。宿主按 inject 收窄浏览器模块表时，
+  factory 加载失败、整个配置面板静默消失。已补齐声明，并在 `scripts/verify.mjs`
+  加「require 目标必须全在 inject ∪ peer」的静态门禁。
+
+### Changed
+
+- `src/ponytail-settings.ts` 的读路径不再缓存 `describe()` 结果。每次模型请求多一次
+  同步调用，实测开销为微秒级；刻意不加 TTL 缓存，因为缓存会把「设置面板改了开关、
+  当前轮不生效」的陈旧窗口重新引回来。权衡已写进代码注释。
+
+### Tests
+
+- `scripts/behavior.test.mjs` 的 5 处 `effect: () => {}` mock 改为真实执行工厂。
+  真实 cordis 的 `ctx.effect` 会立即执行 runner，mock 不执行会掩盖 `section()` 从未
+  被调用的事实。
+- 新增可失败用例：清空配置读回空值、写入后立即读到乐观值、禁用主技能零注入。
+
 ## [5.6.7] - 2026-11-25
 
 ### Changed
