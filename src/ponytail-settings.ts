@@ -144,8 +144,26 @@ export function createSettingsSink(
     // 先更新本地镜像再发请求：调用方拿到的同步返回值与 UI 显示都以此为准。
     mirror = applyOps(mirror, ops)
     pendingWrites += 1
-    void service
-      .mutate(namespace, ops, revision)
+    // mutate 的调用本身必须包在 try 里。
+    //
+    // 宿主 facade 若在构造请求时就校验 schema / 比对 revision，mutate 可能
+    // **同步**抛错而不是返回 rejected Promise。那样执行流会直接跳出本函数，
+    // 后面挂的 .finally 根本没机会执行，pendingWrites 永久停在 >0；而
+    // currentValue() 一见 pendingWrites > 0 就返回已被乐观改写的 mirror，
+    // 本 sink 的读路径就此永久失效，直到插件重载。
+    //
+    // 只包调用这一句，不改变「同步发起、异步等回执」的时序——
+    // 早先试过用 Promise.resolve().then() 整体延后，那会把 mutate 变成
+    // 异步才执行，破坏调用方对"发起即生效"的既有假设。
+    let pending: Promise<unknown>
+    try {
+      pending = service.mutate(namespace, ops, revision)
+    } catch (error) {
+      logger?.warn(`[ponytail] 配置写入发起失败（下次读取会带回真实值）：${String(error)}`)
+      pendingWrites -= 1
+      return
+    }
+    pending
       .then((response) => {
         const next = (response as { value?: { revision?: number } } | undefined)?.value?.revision
         if (typeof next === 'number') revision = next
