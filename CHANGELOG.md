@@ -6,6 +6,31 @@
 
 ## [Unreleased]
 
+## [5.6.9] - 2026-12-05
+
+### Fixed
+
+- **全局关闭后新建会话仍注入完整梯子**：会话基线在诞生那一刻锁定（为保护前缀
+  缓存，ADR-0012），而新会话的基线来自当前全局模式。`getSession` 写的是
+  `current ?? 'full'`——全局关闭时 `current` 为 null，基线被兜底成 `'full'`。
+  于是 `/ponytail default off` 之后新建的会话照旧拿到 5224 字符的完整梯子，
+  「关闭」只对旧会话生效。现在在会话分支之前统一判一次全局状态：关闭是全局
+  状态，不该逐个会话各自为政。
+
+- **主技能禁用短路不覆盖切档通知**：`renderPromptSection` 早就做了禁用短路，
+  但切档命令走的是 `renderModeUpdate`——它直接 render 完整梯子，完全绕过禁用
+  判定。用户禁用主技能后输入一次 `/ponytail ultra`，完整梯子（实测 5450 字符）
+  会被追加到对话尾部。现在在 `renderModeUpdate` 的唯一调用点判一次禁用，命中
+  就直接返回 decision，连空文本消息都不插。
+
+- **`mutate` 同步抛错会让 `pendingWrites` 永久泄漏，读路径从此失效**：`write()`
+  直接写 `void service.mutate(...)`，随后挂 `.then/.catch/.finally`。宿主 facade
+  若在构造请求时就校验 schema / 比对 revision，mutate 可能**同步**抛错而不是
+  返回 rejected Promise。那样执行流直接跳出本函数，`.finally` 从未挂上，
+  `pendingWrites` 永久停在 >0，`currentValue()` 一见它就返回已被乐观改写的
+  mirror，本 sink 的读路径永久失效直到插件重载。现在把 mutate 的调用本身包进
+  try，同步抛错时记日志并立即复位计数。
+
 ## [5.6.8] - 2026-12-04
 
 ### Fixed
