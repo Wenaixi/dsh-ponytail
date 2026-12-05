@@ -2644,3 +2644,47 @@ test('renderPromptSection: 禁用主技能 ponytail 时输出零注入', () => {
   const restored = renderPromptSection(skillDir, state)
   assert.match(restored, /PONYTAIL active - level:/)
 })
+
+test('settings sink: mutate 同步抛错时 pendingWrites 必须复位，读路径不能永久失效', async () => {
+  const { createSettingsSink } = await import('../lib/ponytail-settings.js')
+  // 宿主 facade 若在构造请求时就校验 schema / 比对 revision，
+  // mutate 可能**同步**抛错而不是返回 rejected Promise。
+  // 早先 write() 直接 `void service.mutate(...)`，同步抛错会让执行流跳出本函数，
+  // .finally 从未挂上，pendingWrites 永久停在 >0。此后 currentValue() 一见
+  // pendingWrites > 0 就返回已被乐观改写的 mirror，本 sink 的读路径永久失效。
+  const store = { defaultMode: 'full', disabledSkills: [] }
+  let throwSync = true
+  const settings = {
+    mutate: () => {
+      if (throwSync) throw new Error('revision conflict (同步校验失败)')
+      return Promise.resolve({ value: { revision: 2, defaultMode: store.defaultMode, disabledSkills: [...store.disabledSkills] } })
+    },
+    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 9, value: { ...store } }] }),
+  }
+  const warnings = []
+  const sink = createSettingsSink({ settings }, 'ponytail', { logger: { warn: (m) => warnings.push(m) } })
+
+  // 触发一次同步抛错的写入
+  sink.writeDisabled(['ponytail-audit'])
+
+  // 给微任务一个落地的机会（Promise.resolve().then 链会把同步抛错转成 rejection）
+  await new Promise((r) => setTimeout(r, 0))
+
+  // 核心断言：读路径必须重新回到 describe 真值，而不是卡在被乐观改写的镜像上。
+  // 若 pendingWrites 泄漏，这里会读到 ['ponytail-audit']（错误的乐观值）。
+  assert.deepEqual(
+    sink.readDisabled(),
+    [],
+    '写入失败后读路径必须复位，不能永久返回乐观镜像',
+  )
+
+  // 再写一次成功，确认链路完全恢复
+  throwSync = false
+  store.disabledSkills = ['ponytail-help']
+  sink.writeDisabled(['ponytail-help'])
+  await new Promise((r) => setTimeout(r, 0))
+  assert.deepEqual(sink.readDisabled(), ['ponytail-help'], '恢复后写入与读取都正常')
+
+  // 失败必须如实记日志，不能静默
+  assert.ok(warnings.length > 0, '写入被拒时必须有告警')
+})
