@@ -456,6 +456,66 @@ test('renderPromptSection: 封装状态同步、关闭态守卫与动态模板�
   assert.equal(state.get(), 'ultra')
 })
 
+test('全局关闭后新会话也不注入（关闭对所有会话生效）', () => {
+  // 会话基线在会话诞生那一刻锁定，而新会话的基线来自当前全局模式。
+  // 早先全局关闭时 current 为 null，基线被兜底成 'full'，于是
+  // `/ponytail default off` 之后新建的会话仍拿到完整梯子——「关闭」只对旧会话生效。
+  let mockVal = 'full'
+  const mockStorage = {
+    read: () => mockVal,
+    write: (m) => { mockVal = m },
+    clear: () => { mockVal = null },
+  }
+  const state = createPonytailState({ storage: mockStorage })
+
+  // 全局打开时，新会话拿到梯子（对照组，证明这条测试不是恒空）
+  state.set('full')
+  const sessionCtx = { agent: { session: { id: 'brand-new-session-a' } } }
+  const opened = renderPromptSection(skillDir, state, sessionCtx)
+  assert.match(opened, /PONYTAIL active - level: full/, '全局开启时新会话应注入')
+
+  // 全局关闭之后，再新建的会话不得注入
+  state.set('off')
+  const closedCtx = { agent: { session: { id: 'brand-new-session-b' } } }
+  const closed = renderPromptSection(skillDir, state, closedCtx)
+  assert.equal(closed, '', '全局关闭后新建会话必须零注入')
+})
+
+test('禁用主技能时切档命令不注入完整梯子', async () => {
+  // renderPromptSection 早就做了禁用短路，但切档命令走的是 renderModeUpdate，
+  // 它直接 render 完整梯子，绕过禁用判定。用户禁用主技能后输入一次
+  // /ponytail ultra 就会看到完整梯子被追加到对话尾部（实测 5450 字符）。
+  let mockVal = 'full'
+  const mockStorage = {
+    read: () => mockVal,
+    write: (m) => { mockVal = m },
+    clear: () => { mockVal = null },
+  }
+  // 禁用名单由 state 自己的 sink 读取（reloadDisabledSkills 走的是它），
+  // 所以 sink 必须传给 createPonytailState，而不是只传给 coordinator。
+  const sink = {
+    readDefaultMode: () => null,
+    writeDefaultMode: () => null,
+    readDisabled: () => ['ponytail'],
+    writeDisabled: () => undefined,
+    reset: () => undefined,
+  }
+  const state = createPonytailState({ storage: mockStorage, sink })
+  state.set('full')
+
+  const logger = { warn() {}, debug() {}, info() {} }
+  const transcript = createTurnCoordinator({ state, logger, skillDir, sink })
+
+  const decision = { kind: 'enter', messages: [] }
+  const result = await transcript.handlePreStep(
+    { agent: { session: { id: 'session-disabled' } }, messages: [{ role: 'user', content: '/ponytail ultra' }] },
+    async () => decision,
+  )
+
+  const msgs = result.messages.filter((m) => m?.source?.kind === 'ponytail-mode-update')
+  assert.equal(msgs.length, 0, '禁用主技能时不得追加切档通知')
+})
+
 
 test('readFullConfig / writeFullConfig / resetFullConfig: 正确读写配置与一键重置', async () => {
   const { readFullConfig, writeFullConfig, resetFullConfig } = await import('../lib/ponytail-config.js')
