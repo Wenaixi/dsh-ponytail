@@ -2447,7 +2447,7 @@ test('C35 拓扑解耦与会话提取: resolveSessionId 多通道统一解析与
   assert.equal(resolveSessionId({ session: {} }), undefined)
 })
 
-test('C36 宿主版本兼容性判定: engines.dsh 与 peerDependencies 覆盖 DSH 0.2.2-rc.1 并兼容后续', async () => {
+test('C36 宿主版本兼容性判定: engines.dsh 覆盖 DSH 0.2.2-rc.1 到实测最高版本', async () => {
   const { readFile } = await import('node:fs/promises')
   const { resolve, dirname } = await import('node:path')
   const { fileURLToPath } = await import('node:url')
@@ -2458,7 +2458,12 @@ test('C36 宿主版本兼容性判定: engines.dsh 与 peerDependencies 覆盖 D
   // 1. 验证 package.json 中关键字段存在
   assert.ok(pkg.engines?.dsh, 'package.json 必须显式声明 engines.dsh')
   const dshRange = pkg.engines.dsh
-  assert.equal(dshRange, '>=0.2.2-rc.1', 'engines.dsh 必须为 >=0.2.2-rc.1')
+  // 下限必须是 0.2.2-rc.1，上限必须写成实测通过的最高版本（本轮为 0.2.3-alpha.4）。
+  // 不能只钉下限：宿主升到 0.3 系列时包管理器会判定为兼容并装上不可用的版本。
+  const bound = dshRange.match(/^>=([^\s]+)\s+<=([^\s]+)$/)
+  assert.ok(bound, `engines.dsh 必须是双界区间 ">=下限 <=上限"，实际是 ${dshRange}`)
+  assert.equal(bound[1], '0.2.2-rc.1', 'engines.dsh 下限必须为 0.2.2-rc.1')
+  assert.equal(bound[2], '0.2.3-alpha.4', 'engines.dsh 上限必须是当前实测通过的最高版本 0.2.3-alpha.4')
 
   // 2. 自包含 SemVer 2.0 规范解析与比较函数（对齐宿主 includePrerelease 判定语义）
   function parseSemVer(v) {
@@ -2511,12 +2516,12 @@ test('C36 宿主版本兼容性判定: engines.dsh 与 peerDependencies 覆盖 D
     throw new Error(`Unexpected range pattern: ${range}`)
   }
 
-  // 3. 必须通过兼容断言的目标版本集合（0.2.2-rc.1 起，去上限）
+  // 3. 必须通过兼容断言的目标版本集合
   const compatibleVersions = [
     '0.2.2-rc.1',
     '0.2.2',
-    '0.2.3-rc.1',
-    '0.3.0',
+    '0.2.3-alpha.2',
+    '0.2.3-alpha.4',
   ]
 
   for (const v of compatibleVersions) {
@@ -2527,7 +2532,7 @@ test('C36 宿主版本兼容性判定: engines.dsh 与 peerDependencies 覆盖 D
     )
   }
 
-  // 4. 必须拦截的非法 / 过期版本集合（低于 0.2.2-rc.1 的旧版）
+  // 4. 必须拦截的版本：低于下限的旧版，以及超出实测上限的版本
   const incompatibleVersions = [
     '0.1.7-rc.2',
     '0.1.8',
@@ -2535,6 +2540,9 @@ test('C36 宿主版本兼容性判定: engines.dsh 与 peerDependencies 覆盖 D
     '0.2.0-rc.2',
     '0.2.1-rc.2',
     '0.2.1',
+    '0.2.3-alpha.5',
+    '0.2.3',
+    '0.3.0',
   ]
 
   for (const v of incompatibleVersions) {
