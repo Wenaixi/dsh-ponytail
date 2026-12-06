@@ -4,7 +4,7 @@
 
 [![npm](https://img.shields.io/npm/v/@wenaixi%2Fdsh-ponytail?label=npm&color=CB3837)](https://www.npmjs.com/package/@wenaixi/dsh-ponytail)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-Plugin-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.2.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-5FA04E)](https://nodejs.org)
 [![pnpm](https://img.shields.io/badge/pnpm-%3E%3D11-F69220)](https://pnpm.io)
 
@@ -27,13 +27,13 @@
 
 ```bash
 # 安装（自动触发 HMR 热重载）
-dsh plugin --profile web add @wenaixi/dsh-ponytail
+dsh plugin --profile <profile> add @wenaixi/dsh-ponytail
 
 # 卸载
-dsh plugin --profile web remove @wenaixi/dsh-ponytail
+dsh plugin --profile <profile> remove @wenaixi/dsh-ponytail
 
 # 检查合成后的配置树
-dsh --profile web --dump-config | grep -A2 ponytail
+dsh --profile <profile> --dump-config | grep -A2 ponytail
 ```
 
 ## 用法
@@ -111,7 +111,7 @@ node scripts/verify.mjs     # 静态契约门禁：产物、技能、零 tool、
 node scripts/docs-verify.mjs # 文档与版本一致性门禁
 node scripts/behavior.test.mjs  # 行为测试套件（113 项全通）
 
-dsh --profile web --patch ./cordis.patch.yml --dump-config  # 验证补丁解析
+dsh --profile <profile> --patch ./cordis.patch.yml --dump-config  # 验证补丁解析
 pnpm dsh web --patch ./cordis.patch.yml   # 热重载联调
 ```
 

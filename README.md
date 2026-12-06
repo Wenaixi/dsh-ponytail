@@ -4,7 +4,7 @@
 
 [![npm](https://img.shields.io/npm/v/@wenaixi%2Fdsh-ponytail?label=npm&color=CB3837)](https://www.npmjs.com/package/@wenaixi/dsh-ponytail)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-Plugin-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.2.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-5FA04E)](https://nodejs.org)
 [![pnpm](https://img.shields.io/badge/pnpm-%3E%3D11-F69220)](https://pnpm.io)
 
@@ -27,13 +27,13 @@ Needs the DSH runtime (`npm i -g @deepseek-ai/dsh`). Node and pnpm floors are in
 
 ```bash
 # Install (automatic HMR reload)
-dsh plugin --profile web add @wenaixi/dsh-ponytail
+dsh plugin --profile <profile> add @wenaixi/dsh-ponytail
 
 # Remove
-dsh plugin --profile web remove @wenaixi/dsh-ponytail
+dsh plugin --profile <profile> remove @wenaixi/dsh-ponytail
 
 # Inspect composed patch tree
-dsh --profile web --dump-config | grep -A2 ponytail
+dsh --profile <profile> --dump-config | grep -A2 ponytail
 ```
 
 ## Usage
@@ -111,7 +111,7 @@ node scripts/verify.mjs     # Static contract gates: artifacts, skills, zero too
 node scripts/docs-verify.mjs # Documentation and version consistency gates
 node scripts/behavior.test.mjs  # Behavioral test suite (113 tests pass)
 
-dsh --profile web --patch ./cordis.patch.yml --dump-config  # Verify patch parsing
+dsh --profile <profile> --patch ./cordis.patch.yml --dump-config  # Verify patch parsing
 pnpm dsh web --patch ./cordis.patch.yml   # Hot reload dev runner
 ```
 
