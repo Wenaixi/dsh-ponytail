@@ -45,7 +45,7 @@ effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} 
 
 ## 四、升级宿主后的核验清单
 
-1. `npm test` —— 113 项行为测试
+1. `npm test` —— 行为测试全绿
 2. `node scripts/verify.mjs` —— 元信息与 patch 行校验
 3. 真启动 web profile，确认无 `skipping profile bundle` / `disabling profile plugin`
 4. 打开设置卡，确认技能开关能实时影响模型侧目录（这一步验的是 `loader/volatile-update` 与 invalidate 链路）
@@ -54,6 +54,9 @@ effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} 
 
 宿主只读两处：`engines.dsh`（有则**独占判定**、peer 全旁路），否则只校验 `@deepseek-ai/dsh*` 前缀的 peer。`@deepseek-ai/cordis`、`@deepseek-ai/schemastery` 不参与判定。
 
-本插件声明 `engines.dsh: ">=0.2.2-rc.1"`，因此判定只看这一条。
+本插件声明 `engines.dsh: ">=0.2.2-rc.1 <0.3.0"`，因此判定只看这一条。
+
+上界写 `<0.3.0` 而不是 `<0.3.0-0`：预发布比较里 `0.3.0-0` 小于 `0.3.0-alpha.1`，用 `-0` 哨兵会把
+`0.3.0` 的整条预发布线（alpha、rc）判为不兼容。`<0.3.0` 放行整条预发布线，在 `0.3.0` 正式版前停住。
 
 预发布版本必须带 `includePrerelease: true` 才判得对。

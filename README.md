@@ -4,7 +4,7 @@
 
 [![npm](https://img.shields.io/npm/v/@wenaixi%2Fdsh-ponytail?label=npm&color=CB3837)](https://www.npmjs.com/package/@wenaixi/dsh-ponytail)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.2.3--alpha.4-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.2.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-5FA04E)](https://nodejs.org)
 [![pnpm](https://img.shields.io/badge/pnpm-%3E%3D11-F69220)](https://pnpm.io)
 
@@ -109,7 +109,7 @@ pnpm typecheck              # tsc --noEmit
 pnpm build                  # tsc into lib/, scripts/build-client.mjs generates lib/client.js
 node scripts/verify.mjs     # Static contract gates: artifacts, skills, zero tools, slots, locales
 node scripts/docs-verify.mjs # Documentation and version consistency gates
-node scripts/behavior.test.mjs  # Behavioral test suite (113 tests pass)
+node scripts/behavior.test.mjs  # Behavioral test suite passes
 
 dsh --profile <profile> --patch ./cordis.patch.yml --dump-config  # Verify patch parsing
 pnpm dsh web --patch ./cordis.patch.yml   # Hot reload dev runner

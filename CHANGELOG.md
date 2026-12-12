@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **对齐 DSH 0.3.0-alpha.1 基线**：devDeps 升到 cordis `~4.2.0-alpha.4`、
+  schemastery `~3.20.0-alpha.4`、`dsh-skill` / `dsh-typert-protocol` `0.3.0-alpha.1`；
+  peer 同步抬到 `^4.2.0-alpha.4` 与 `^3.20.0-alpha.4`。旧 peer `^4.1.0` 在 semver 默认
+  语义下不含 `4.2.0-alpha.4`（预发布被排除），声明与实装互相矛盾。
+- **`engines.dsh` 上界改为 `<0.3.0`**：`<0.3.0-0` 会把整条 `0.3.0` 预发布线判为不兼容
+  （预发布比较里 `0.3.0-0` 小于 `0.3.0-alpha.1`），宿主在 0.3.0-alpha.1 上会直接跳过本插件。
+  `<0.3.0` 放行 alpha/rc 全线，在正式版前停住。C36 增补两条断言锁死这一点。
+- **文档去掉精确测试计数**：用例数每次新增都会漂移，写进文档必然变成过时假信息。
+  README / README.zh-CN / docs/compatibility.md / CLAUDE.md 改为定性表述（行为测试全绿）。
+  ADR 中的历史增量记录（33 → 36 项等）属决策快照，保留原文。
+- **README 徽章改由 `scripts/update-badges.mjs` 生成**：此前手写的 `0.2.3--alpha.4`
+  与 `engines.dsh` 声明漂移，现统一推导为 `0.2.x`。
+
 ## [5.6.10] - 2026-12-06
 
 ### Changed
