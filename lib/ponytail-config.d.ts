@@ -43,7 +43,6 @@ export declare function getConfigPath(profileDir?: string): string;
  * 返回 null 表示不存在或不可读。
  */
 export declare function readConfigFileText(profileDir?: string): string | null;
-export declare function getDefaultMode(profileDir?: string): RuntimeMode;
 export interface FullConfigData {
     defaultMode: RuntimeMode;
     disabledSkills: string[];

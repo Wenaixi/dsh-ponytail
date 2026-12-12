@@ -73,11 +73,12 @@ test('parsePonytailCommand: stop ponytail. 全句失活（尾部标点）', () =
   assert.deepEqual(r, { handled: true, switched: true, deactivate: true })
 })
 
-test('parsePonytailCommand: /ponytail foobar 按上游 else 兜底切到默认等级', () => {
-  // 上游 mode-tracker 4.10.0：未知参数 `else { mode = getDefaultMode(); }` 静默切默认
-  // DSH 移植逐分支对齐（4.10.0-dsh.0 深度对照确认），非未知参数报错
+test('parsePonytailCommand: /ponytail foobar 按上游 else 兜底切到默认等级并标记未知参数', () => {
+  // 上游 mode-tracker 4.10.0：未知参数 `else { mode = getDefaultMode(); }` 兜底切默认。
+  // DSH 差异（S3-1）：兜底必须把非法值带出去，由调度器告警——
+  // 静默切档会让用户以为「/ponytail ultraa」生效了。
   const r = parsePonytailCommand('/ponytail foobar', null, getDefault)
-  assert.deepEqual(r, { handled: true, switched: true, mode: 'full' })
+  assert.deepEqual(r, { handled: true, switched: true, mode: 'full', unknownArg: 'foobar' })
 })
 
 test('parsePonytailCommand: /ponytail default lite 持久化默认', () => {
@@ -559,7 +560,10 @@ test('C1 状态: 外部改 config.json disabledSkills 后 reloadDisabledSkills �
   writeFullConfig(orig)
 })
 
-test('createPonytailState: Skill 独立开关、默认等级设置与一键恢复默认流转', async () => {
+test('createPonytailState: 技能禁用集合覆盖写入并即时反映到 isSkillEnabled', async () => {
+  // 面板开关走 configForms → 补丁，reloadDisabledSkills 把结果收敛回内存。
+  // 旧测试驱动的 toggleSkill / setDefaultMode / resetToDefaults 是产品路径零调用的
+  // 旁路（S2-4），已删除。这里锁的是真正被调用的读写面。
   const { createPonytailState } = await import('../lib/ponytail-state.js')
   let memFlag = null
   const memStorage = {
@@ -567,25 +571,23 @@ test('createPonytailState: Skill 独立开关、默认等级设置与一键恢�
     write: (m) => { memFlag = m },
     clear: () => { memFlag = null },
   }
-  const state = createPonytailState({ storage: memStorage })
+  const written = []
+  const sink = {
+    readDefaultMode: () => 'full',
+    writeDefaultMode: () => 'full',
+    readDisabled: () => [],
+    writeDisabled: (skills) => { written.push([...skills]) },
+    reset: () => {},
+  }
+  const state = createPonytailState({ storage: memStorage, sink })
 
-  // 默认启用
-  assert.strictEqual(state.isSkillEnabled('ponytail-review'), true)
-
-  // 禁用 ponytail-review
-  const newState = state.toggleSkill('ponytail-review', false)
-  assert.strictEqual(newState, false)
+  assert.strictEqual(state.isSkillEnabled('ponytail-review'), true, '默认全部启用')
+  state.setDisabledSkills(['ponytail-review'])
   assert.strictEqual(state.isSkillEnabled('ponytail-review'), false)
-  assert.ok(state.getDisabledSkills().includes('ponytail-review'))
-
-  // 再次开启
-  state.toggleSkill('ponytail-review', true)
-  assert.strictEqual(state.isSkillEnabled('ponytail-review'), true)
-
-  // setDefaultMode 与 resetToDefaults
-  state.setDefaultMode('ultra')
-  state.resetToDefaults()
-  assert.strictEqual(state.get(), 'full')
+  assert.deepStrictEqual(state.getDisabledSkills(), ['ponytail-review'])
+  assert.deepStrictEqual(written.at(-1), ['ponytail-review'], '覆盖式写入必须落盘')
+  state.setDisabledSkills([])
+  assert.strictEqual(state.isSkillEnabled('ponytail-review'), true, '清空即全部重新启用')
   assert.deepStrictEqual(state.getDisabledSkills(), [])
 })
 
@@ -826,7 +828,7 @@ test('C7 默认档: patch 层命中时 /ponytail foobar 不偏离 resolvePriorit
   const handlers = {}
   const ctx = {
     on: (ev, h) => { handlers[ev] = h },
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: () => () => {} },
@@ -853,7 +855,7 @@ test('C7 实时性: /ponytail default <档> 写盘后，下一次未知参数命
   const handlers = {}
   const ctx = {
     on: (ev, h) => { handlers[ev] = h },
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: () => () => {} },
@@ -895,18 +897,18 @@ test('C2 技能描述: readSkillMeta 按语言取描述，两种语言都与描�
     '两种语言的描述必须真的不同，否则语言开关无效')
 })
 
-test('C2 技能启用态: 禁用后仍在技能目录内（可被重新启用），且不丢其他项', async () => {
+test('C2 技能启用态: 禁用不丢其他项，重新启用只移除自己', async () => {
   const { createPonytailState } = await import('../lib/ponytail-state.js')
   const state = createPonytailState({
     storage: { read: () => null, write: () => {}, clear: () => {} },
   })
   assert.equal(state.isSkillEnabled('ponytail-gain'), true)
-  state.toggleSkill('ponytail-gain', false)
+  state.setDisabledSkills(['ponytail-gain'])
   assert.equal(state.isSkillEnabled('ponytail-gain'), false, '禁用后 enabled=false')
-  state.toggleSkill('ponytail-debt', false)
+  state.setDisabledSkills(['ponytail-gain', 'ponytail-debt'])
   assert.deepEqual(state.getDisabledSkills().sort(), ['ponytail-debt', 'ponytail-gain'],
-    '禁用列表是覆盖式累加：关一个不能影响另一个')
-  state.toggleSkill('ponytail-gain', true)
+    '禁用列表是覆盖式写入：关一个不能影响另一个')
+  state.setDisabledSkills(['ponytail-debt'])
   assert.deepEqual(state.getDisabledSkills(), ['ponytail-debt'], '重新启用只移除自己')
 })
 
@@ -1085,7 +1087,7 @@ test('C8 apply 接线: 同一个 apply 实例内，引用就地改值后兜底�
   const handlers = {}
   const ctx = {
     on: (ev, h) => { handlers[ev] = h },
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: () => () => {} },
@@ -1105,7 +1107,7 @@ test('C8 apply 接线: 无 settings 服务时配置通道回退 config.json 且�
   const logs = []
   const ctx = {
     on: (ev, h) => { handlers[ev] = h },
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} },
     logger: { info: (m) => logs.push(m), warn: (m) => logs.push(m), debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: () => () => {} },
@@ -1153,7 +1155,7 @@ test('C9 volatile-update: defaultMode 变更后清掉乐观缓存（不再压过
   const handlers = {}
   const ctx = {
     on: (ev, h) => { handlers[ev] = h },
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: () => () => {} },
@@ -1220,7 +1222,7 @@ test('C10 命令写入: 有 settings 服务时 /ponytail default 走 settings �
   const ctx = {
     settings,
     on: (ev, h) => { handlers[ev] = h },
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: () => () => {} },
@@ -1261,7 +1263,7 @@ test('C10 命令写入: 无 settings 服务时 /ponytail default 回退写 confi
   const ctx = {
     // 不给 settings：模拟 headless / CLI 组合
     on: (ev, h) => { handlers[ev] = h },
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: () => () => {} },
@@ -1941,7 +1943,7 @@ test('C20 尾部追加与幂等性: agent/pre-step 切档轮次追加通知，�
   const handlers = {}
   const ctx = {
     on: (ev, h) => { handlers[ev] = h },
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: () => () => {} },
@@ -2124,7 +2126,7 @@ test('C26 原地替换: agent/pre-step 在同轮消息流中已有未提交更�
   const handlers = {}
   const ctx = {
     on: (ev, h) => { handlers[ev] = h },
-    effect: () => {},
+    effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} },
     logger: { info: () => {}, warn: () => {}, debug: () => {} },
     skills: { registerProvider: () => () => {} },
     systemPrompt: { section: () => () => {} },
@@ -2447,7 +2449,7 @@ test('C35 拓扑解耦与会话提取: resolveSessionId 多通道统一解析与
   assert.equal(resolveSessionId({ session: {} }), undefined)
 })
 
-test('C36 宿主版本兼容性判定: engines.dsh 覆盖 DSH 0.2.2-rc.1 到实测最高版本', async () => {
+test('C36 宿主版本兼容性判定: engines.dsh 覆盖 0.2.2-rc.1 到 0.3.0 预发布全线', async () => {
   const { readFile } = await import('node:fs/promises')
   const { resolve, dirname } = await import('node:path')
   const { fileURLToPath } = await import('node:url')
@@ -2458,12 +2460,15 @@ test('C36 宿主版本兼容性判定: engines.dsh 覆盖 DSH 0.2.2-rc.1 到实�
   // 1. 验证 package.json 中关键字段存在
   assert.ok(pkg.engines?.dsh, 'package.json 必须显式声明 engines.dsh')
   const dshRange = pkg.engines.dsh
-  // 下限必须是 0.2.2-rc.1，上限必须写成实测通过的最高版本（本轮为 0.2.3-alpha.4）。
-  // 不能只钉下限：宿主升到 0.3 系列时包管理器会判定为兼容并装上不可用的版本。
-  const bound = dshRange.match(/^>=([^\s]+)\s+<=([^\s]+)$/)
-  assert.ok(bound, `engines.dsh 必须是双界区间 ">=下限 <=上限"，实际是 ${dshRange}`)
+  // 下限 0.2.2-rc.1（DSH 0.2.2 代 API 起点），上界 <0.3.0（不含 0.3.0 正式版）。
+  // 上界既不能钉死某个 alpha（宿主发下一个 alpha 时全部插件被静默跳过），
+  // 也不能写 <-0 哨兵：semver 里 0.3.0-0 小于 0.3.0-alpha.1，<0.3.0-0 会把整条预发布线
+  // 判为不兼容（实测 0.3.0-alpha.1 = false）。<0.3.0 放行 alpha/rc 整条预发布线，
+  // 在 0.3.0 正式版前停住。
+  const bound = dshRange.match(/^>=([^\s]+)\s+<([^\s]+)$/)
+  assert.ok(bound, `engines.dsh 必须是 ">=下限 <上界" 形态，实际是 ${dshRange}`)
   assert.equal(bound[1], '0.2.2-rc.1', 'engines.dsh 下限必须为 0.2.2-rc.1')
-  assert.equal(bound[2], '0.2.3-alpha.4', 'engines.dsh 上限必须是当前实测通过的最高版本 0.2.3-alpha.4')
+  assert.equal(bound[2], '0.3.0', 'engines.dsh 上界必须是 0.3.0（放行预发布线，挡住正式版）')
 
   // 2. 自包含 SemVer 2.0 规范解析与比较函数（对齐宿主 includePrerelease 判定语义）
   function parseSemVer(v) {
@@ -2505,7 +2510,17 @@ test('C36 宿主版本兼容性判定: engines.dsh 覆盖 DSH 0.2.2-rc.1 到实�
   }
 
   function hostSatisfiesRange(version, range) {
-    // 支持两种形态：双界 ">=x <=y" 与单下界 ">=x"（0.2.2-rc.1 起去上限）
+    // 支持三种形态：">=x <y"（当前声明）、">=x <=y"（历史双界）、">=x"（历史单下界）
+    const halfOpen = range.match(/^>=([^\s]+)\s+<([^\s]+)$/)
+    if (halfOpen) {
+      const [, minVer, maxVer] = halfOpen
+      // 上界按原始字符串比较，不剥离任何后缀：两种形态都靠这一点得到正确语义。
+      //   <0.3.0-0：maxVer 是带 -0 哨兵的预发布，0.3.0-alpha.1 比它大，整条预发布线被拒。
+      //   <0.3.0  ：maxVer 是正式版，0.3.0-alpha.1 / 0.3.0-rc.1 都比它小（放行），
+      //             0.3.0 本身相等（被拒）。
+      // 若剥离 -0 再比较，第一种形态会把 0.3.0-0 误当成 0.3.0，语义就反了。
+      return compareSemVer(version, minVer) >= 0 && compareSemVer(version, maxVer) < 0
+    }
     const bounded = range.match(/^>=([^\s]+)\s+<=([^\s]+)$/)
     if (bounded) {
       const [, minVer, maxVer] = bounded
@@ -2522,6 +2537,14 @@ test('C36 宿主版本兼容性判定: engines.dsh 覆盖 DSH 0.2.2-rc.1 到实�
     '0.2.2',
     '0.2.3-alpha.2',
     '0.2.3-alpha.4',
+    '0.2.3-alpha.5',
+    '0.2.3',
+    // 0.3.0 的整条预发布线必须放行：只是预发布，不代表 API 换了代。
+    // <-0 哨兵写法会把这四个全判为不兼容，这就是上界改用 <0.3.0 的唯一理由。
+    '0.3.0-0',
+    '0.3.0-alpha.1',
+    '0.3.0-alpha.2',
+    '0.3.0-rc.1',
   ]
 
   for (const v of compatibleVersions) {
@@ -2532,7 +2555,7 @@ test('C36 宿主版本兼容性判定: engines.dsh 覆盖 DSH 0.2.2-rc.1 到实�
     )
   }
 
-  // 4. 必须拦截的版本：低于下限的旧版，以及超出实测上限的版本
+  // 4. 必须拦截的版本：低于下限的旧版，以及 0.3.0 正式版及其之后
   const incompatibleVersions = [
     '0.1.7-rc.2',
     '0.1.8',
@@ -2540,9 +2563,8 @@ test('C36 宿主版本兼容性判定: engines.dsh 覆盖 DSH 0.2.2-rc.1 到实�
     '0.2.0-rc.2',
     '0.2.1-rc.2',
     '0.2.1',
-    '0.2.3-alpha.5',
-    '0.2.3',
     '0.3.0',
+    '0.3.1',
   ]
 
   for (const v of incompatibleVersions) {
@@ -2553,6 +2575,32 @@ test('C36 宿主版本兼容性判定: engines.dsh 覆盖 DSH 0.2.2-rc.1 到实�
     )
   }
 
+  // 4b. 上界语义的两条独立断言（任务要求的可失败检验）。
+  // 单独列出而不只藏在集合里：集合改成员时不会静默弱化「放行 alpha.1 / 挡住正式版」这两条。
+  assert.equal(
+    hostSatisfiesRange('0.3.0-alpha.1', dshRange),
+    true,
+    '实际运行的 0.3.0-alpha.1 必须判定兼容（否则插件在真机上被宿主跳过）'
+  )
+  assert.equal(
+    hostSatisfiesRange('0.3.0', dshRange),
+    false,
+    '0.3.0 正式版必须判定不兼容（上界必须在正式版前停住）'
+  )
+
+  // 4c. 比较器必须同时支持两种上界形态。这条锁死「不剥离 -0 哨兵」的语义，
+  // 防止后人为了「简化」把后缀剥掉，从而让 <-0 形态反向放行整条预发布线。
+  assert.equal(
+    hostSatisfiesRange('0.3.0-alpha.1', '>=0.2.2-rc.1 <0.3.0-0'),
+    false,
+    '<-0 形态必须拒绝 0.3.0-alpha.1（-0 是最小预发布，alpha.1 比它大）'
+  )
+  assert.equal(
+    hostSatisfiesRange('0.3.0-alpha.1', '>=0.2.2-rc.1 <0.3.0'),
+    true,
+    '<正式版形态必须放行 0.3.0-alpha.1'
+  )
+
   // 5. 校验 peerDependencies 协同抬到 >=0.2.2-rc.1
   const peerSkill = pkg.peerDependencies?.['@deepseek-ai/dsh-skill']
   const peerProtocol = pkg.peerDependencies?.['@deepseek-ai/dsh-typert-protocol']
@@ -2561,6 +2609,146 @@ test('C36 宿主版本兼容性判定: engines.dsh 覆盖 DSH 0.2.2-rc.1 到实�
   assert.equal(hostSatisfiesRange('0.2.2-rc.1', peerSkill), true)
   assert.equal(hostSatisfiesRange('0.2.2', peerSkill), true)
 })
+// ---------------------------------------------------------------------------
+// S1-1 / S2-1 / S2-3 / S2-7 回归锁（每条都先证明旧代码变红）
+// ---------------------------------------------------------------------------
+
+test('S1-1: 兄弟 fiber provide settings 时配置通道必须选中 settings sink（describe 被调用、不写 config.json）', async () => {
+  // 真 cordis：真实 DSH 里 settings 是 profile 的独立条目，与 ponytail 条目同级（兄弟 fiber）。
+  // 旧实现用属性读探测服务，cordis get trap 对未 inject 的兄弟服务恒抛
+  // （cannot get property "settings" without inject），于是 settings sink 永远不构造，
+  // 全部退回文件通道 —— 面板写入、技能开关、/ponytail default 全线静默失效。
+  const { Context, Service } = await import('@deepseek-ai/cordis')
+  const os = await import('node:os')
+  const fsmod = await import('node:fs')
+  const pathmod = await import('node:path')
+  const home = fsmod.mkdtempSync(pathmod.join(os.tmpdir(), 'pt-s11-'))
+  const savedHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  delete process.env.PONYTAIL_DEFAULT_MODE
+
+  let describes = 0
+  const store = { defaultMode: 'lite', disabledSkills: [] }
+  class SettingsSvc extends Service {
+    constructor(c) { super(c, 'settings', true) }
+    describe() { describes += 1; return [{ ns: 'ponytail', revision: 5, value: { ...store } }] }
+    async mutate() { return { ns: 'ponytail', revision: 6, value: { ...store } } }
+  }
+  const root = new Context()
+  root.plugin((c) => {
+    c.plugin((cc) => { new SettingsSvc(cc) })
+    c.plugin((cc) => {
+      Object.defineProperty(cc, 'logger', { value: { info: () => {}, warn: () => {}, debug: () => {} }, configurable: true })
+      Object.defineProperty(cc, 'skills', { value: { registerProvider: () => () => {} }, configurable: true })
+      Object.defineProperty(cc, 'systemPrompt', { value: { section: () => () => {} }, configurable: true })
+      apply(cc, {})
+    })
+  })
+  await new Promise((r) => setTimeout(r, 60))
+
+  const configJsonWritten = fsmod.existsSync(pathmod.join(home, 'ponytail', 'config.json'))
+  if (savedHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = savedHome
+  await fsmod.promises.rm(home, { recursive: true, force: true }).catch(() => {})
+
+  assert.ok(describes > 0, 'settings sink 必须真被构造并调用 describe()，否则配置通道退回文件（S1-1）')
+  assert.equal(configJsonWritten, false, 'settings 通道生效时不得再写 config.json（两份配置会分叉）')
+})
+
+test('S2-1: 文件通道下重启后的启动判定必须采用落盘值', async () => {
+  // 旧实现 initialMode 只读 volatile 引用（文件通道里恒 undefined），
+  // 于是 /ponytail default lite 落盘后重启仍回到 full —— 落盘值被完全忽略。
+  const os = await import('node:os')
+  const fsmod = await import('node:fs')
+  const pathmod = await import('node:path')
+  const home = fsmod.mkdtempSync(pathmod.join(os.tmpdir(), 'pt-s21-'))
+  const savedHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  delete process.env.PONYTAIL_DEFAULT_MODE
+  const mkCtx = (handlers, sections) => ({
+    on: (e, h) => { handlers[e] = h },
+    effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} },
+    logger: { info: () => {}, warn: () => {}, debug: () => {} },
+    skills: { registerProvider: () => () => {} },
+    systemPrompt: { section: (s) => { sections.push(s); return () => {} } },
+  })
+  const h1 = {}
+  apply(mkCtx(h1, []), {})
+  await h1['agent/pre-step']({ messages: [{ content: '/ponytail default lite' }] }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(JSON.parse(fsmod.readFileSync(pathmod.join(home, 'ponytail', 'config.json'), 'utf8')).defaultMode, 'lite')
+
+  const h2 = {}
+  const sections2 = []
+  apply(mkCtx(h2, sections2), {})
+  const firstLine = String(sections2[0].text({ agent: { session: { id: 'S211' } } }) || '').split('\n')[0]
+  if (savedHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = savedHome
+  await fsmod.promises.rm(home, { recursive: true, force: true }).catch(() => {})
+  assert.match(firstLine, /active - level: lite/, '重启后启动判定必须读落盘值，不得回到内置兜底 full')
+})
+
+test('S2-3: 面板 unset（恢复默认）后当前档必须回落优先级链的下一级', async () => {
+  // 旧实现 if (newMode) 把 unset 当成「没有事件」，于是面板 reset 后
+  // currentMode 停在 ultra 而 priority.effective 已是 full，同一快照自相矛盾。
+  // 本用例的 mock 宿主没有 settings 服务，readPatchMode 会回落到文件通道，
+  // 共享临时 DSH_HOME 里其他用例留下的 config.json 会把 unset 后的有效档重新抬高，
+  // 所以必须给本用例单独一个空 home（与 C8 / C10 用例外置隔离的做法一致）。
+  const fsmod = await import('node:fs')
+  const os = await import('node:os')
+  const pathmod = await import('node:path')
+  const savedHome = process.env.DSH_HOME
+  const home = fsmod.mkdtempSync(pathmod.join(os.tmpdir(), 'pt-s23-'))
+  process.env.DSH_HOME = home
+  delete process.env.PONYTAIL_DEFAULT_MODE
+  let mode = 'ultra'
+  const ref = { get: () => mode }
+  const handlers = {}
+  const sections = []
+  apply({
+    on: (e, h) => { handlers[e] = h },
+    effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} },
+    logger: { info: () => {}, warn: () => {}, debug: () => {} },
+    get: () => undefined,
+    skills: { registerProvider: () => () => {} },
+    systemPrompt: { section: (s) => { sections.push(s); return () => {} } },
+  }, { defaultMode: ref })
+  assert.match(String(sections[0].text({ agent: { session: { id: 'S23a' } } })), /level: ultra/)
+  mode = undefined
+  handlers['loader/volatile-update']([['defaultMode']])
+  const after = String(sections[0].text({ agent: { session: { id: 'S23a' } } })).split('\n')[0]
+  if (savedHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = savedHome
+  await fsmod.promises.rm(home, { recursive: true, force: true }).catch(() => {})
+  assert.match(after, /level: full/, 'unset 的语义是回到优先级链下一级，当前档不得停在旧值')
+})
+
+test('S2-7: flag 写失败不得被当成用户关闭（syncFromFile 不清内存）', async () => {
+  // 旧实现 write 丢弃 safeAtomicWriteFile 的失败结果，syncFromFile 见到「读不到」
+  // 就按 ADR-0004 的 fail-closed 清空内存 —— 写失败被静默升级成用户关闭，
+  // 且内存档位一丢就再也打不开（set→render 后 get() 变 null）。
+  const { createPonytailState } = await import('../lib/ponytail-state.js')
+  const warnings = []
+  const state = createPonytailState({
+    storage: { read: () => null, write: () => false, clear: () => false },
+    sink: { readDefaultMode: () => 'full', writeDefaultMode: () => 'full', readDisabled: () => [], writeDisabled: () => {}, reset: () => {} },
+    logger: { warn: (m) => warnings.push(m) },
+  })
+  state.set('full')
+  assert.equal(state.get(), 'full', 'set 后内存态为 full')
+  assert.ok(warnings.length > 0, '写失败必须留告警（不可静默）')
+  state.syncFromFile()
+  assert.equal(state.get(), 'full', '写失败后读不到 flag 不等于用户关闭，内存态必须保留')
+
+  // 红线：用户真的关闭时仍然必须 fail-closed（ADR-0004 的刻意设计，不是缺陷）
+  const state2 = createPonytailState({
+    storage: { read: () => null, write: () => true, clear: () => true },
+    sink: { readDefaultMode: () => 'full', writeDefaultMode: () => 'full', readDisabled: () => [], writeDisabled: () => {}, reset: () => {} },
+  })
+  state2.set('lite')
+  state2.syncFromFile()
+  assert.equal(state2.get(), null, '正常写入后 flag 不存在 = 用户关闭，必须清空（fail-closed 保留）')
+})
+
 
 
 test('settings sink 能读到绕过本 sink 的外部写入（官方设置面板路径）', async () => {

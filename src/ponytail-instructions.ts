@@ -4,9 +4,58 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DEFAULT_MODE, normalizeMode, resolveSessionId } from './ponytail-config.js'
 
+export interface ClipShape {
+  /** 形如「竖线 **lite** 竖线 …」的表格行数量 */
+  tableRows: number
+  /** 形如「- lite: "…"」的示例行数量 */
+  exampleRows: number
+  /** 被裁剪逻辑真正识别的档位标记总数；为 0 说明三档会注入同一份全文 */
+  labelled: number
+}
+
+/**
+ * 裁剪形态自检（纯函数，供门禁断言使用）。
+ *
+ * 裁剪逻辑依赖两处行形态约定：表格行「| **lite** | …」与示例行「- lite: "…"」。
+ * 上游一旦换写法，filter 会静默变成「三档同一份全文」——功能不坏，但缓存与成本优势消失。
+ * 把这件事显式化，由 behavior 测试断言 labelled 不为 0；形态漂移时立刻变红。
+ */
+export function detectClipShape(body: string): ClipShape {
+  const text = String(body ?? '').replace(/^---[\s\S]*?---\s*/, '')
+  const lines = text.split(/\r?\n/)
+  let labelled = 0
+  let tableRows = 0
+  let exampleRows = 0
+  for (const line of lines) {
+    if (isModeTableRow(line)) {
+      tableRows += 1
+      labelled += 1
+      continue
+    }
+    if (isModeExampleRow(line)) {
+      exampleRows += 1
+      labelled += 1
+    }
+  }
+  return { tableRows, exampleRows, labelled }
+}
+
+/** 表格行形态：| **lite** | … ；返回该行声明的档位是否合法 */
+export function isModeTableRow(line: string): boolean {
+  const m = line.match(/^\|\s*\*\*(.+?)\*\*\s*\|/)
+  return m !== null && normalizeMode(m[1]!.trim()) !== null
+}
+
+/** 示例行形态：- lite: "…" 或 - lite：「…」；返回该行声明的档位是否合法 */
+export function isModeExampleRow(line: string): boolean {
+  const m = line.match(/^-\s*([^:]+)(?:：|:)\s*["「]/)
+  return m !== null && normalizeMode(m[1]!.trim()) !== null
+}
+
 export function filterSkillBodyForMode(body: string, mode: string): string {
   const effectiveMode = normalizeMode(mode) ?? (DEFAULT_MODE as string)
   const withoutFrontmatter = String(body ?? '').replace(/^---[\s\S]*?---\s*/, '')
+
   return withoutFrontmatter
     .split(/\r?\n/)
     .filter((line) => {
