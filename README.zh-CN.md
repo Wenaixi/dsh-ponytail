@@ -109,7 +109,7 @@ pnpm typecheck              # tsc --noEmit
 pnpm build                  # tsc 出 lib/，再由 scripts/build-client.mjs 生成 lib/client.js
 node scripts/verify.mjs     # 静态契约门禁：产物、技能、零 tool、落点、locale
 node scripts/docs-verify.mjs # 文档与版本一致性门禁
-node scripts/behavior.test.mjs  # 行为测试套件（113 项全通）
+node scripts/behavior.test.mjs  # 行为测试套件（124 项全通）
 
 dsh --profile <profile> --patch ./cordis.patch.yml --dump-config  # 验证补丁解析
 pnpm dsh web --patch ./cordis.patch.yml   # 热重载联调

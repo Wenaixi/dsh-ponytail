@@ -51,6 +51,14 @@ export interface SettingsLike {
 export interface PonytailConfigSink {
   /** 当前默认档；未配置时回落到内置兜底 */
   readDefaultMode(): RuntimeMode
+  /**
+   * 持久通道里「用户显式配置过」的默认档；未配置返回 undefined。
+   *
+   * 与 readDefaultMode 的区别只在「未配置」这一态：后者必须给调用方一个可用值，
+   * 因此回落 full；而诊断链的 patch 级要能表达「这一级没说话」，
+   * 一旦用它回填就会被伪装成命中并压掉兜底级。
+   */
+  peekDefaultMode?(): string | undefined
   /** 写入默认档；非法档返回 null 且不写入 */
   writeDefaultMode(mode: string): RuntimeMode | null
   /** 当前禁用的技能名列表 */
@@ -81,6 +89,12 @@ function namespaceOf(
 
 export interface SettingsSinkOptions {
   logger?: { warn(msg: string): void }
+  /**
+   * 写入被宿主拒绝（schema 校验 / revision 冲突 / 上层补丁覆盖）后的回调。
+   * 存在它才可能回收命令层的乐观值：sink 自己只知道「这次写没落地」，
+   * 不知道该把谁改回真实值。
+   */
+  onWriteRejected?: () => void
 }
 
 export function createSettingsSink(
@@ -94,6 +108,7 @@ export function createSettingsSink(
   }
   const service: SettingsLike = provided
   const logger = options.logger
+  const onWriteRejected = options.onWriteRejected
 
   // 本地镜像只用于 write() 的乐观更新与 revision 跟踪，不再作为读取真源。
   //
@@ -173,6 +188,13 @@ export function createSettingsSink(
         // 不抛给同步调用方：命令层没有 await 链可走，抛出只会变成未处理拒绝。
         // 乐观镜像此刻已经错了，下一次 describe 会把服务端真值带回来。
         logger?.warn(`[ponytail] 配置写入被拒（下次读取会带回真实值）：${String(error)}`)
+        // 命令层的乐观值必须一起回收（S2-2）：host 拒绝后没有任何后续事件会清它，
+        // 诊断链会永久显示一个实盘不存在的档位。
+        try {
+          onWriteRejected?.()
+        } catch {
+          // 回调故障不影响读路径自愈
+        }
       })
       .finally(() => {
         pendingWrites -= 1
@@ -183,6 +205,10 @@ export function createSettingsSink(
     readDefaultMode(): RuntimeMode {
       const raw = currentValue()['defaultMode']
       return typeof raw === 'string' ? (normalizeMode(raw) ?? DEFAULT_MODE) : DEFAULT_MODE
+    },
+    peekDefaultMode(): string | undefined {
+      const raw = currentValue()['defaultMode']
+      return typeof raw === 'string' ? normalizeMode(raw) ?? undefined : undefined
     },
     readDisabled(): string[] {
       const raw = currentValue()['disabledSkills']
@@ -237,14 +263,30 @@ export function safeAtomicWriteFile(filePath: string, content: string): boolean 
       renameSync(tmpPath, filePath)
       return true
     } catch {
-      // 在 Windows 极端文件占用环境下若 renameSync 失败，安全回退直接写盘
-      writeFileSync(filePath, content, 'utf8')
-      try {
-        unlinkSync(tmpPath)
-      } catch {
-        // ignore
+      // Windows 极端文件占用环境下 renameSync 会失败（目标被别的进程持有）。
+      // 旧实现直接 writeFileSync 覆盖目标，把「崩溃安全」退化成了最不安全的直写——
+      // 那正是本函数声称要防的半截 JSON 场景（S3-3）。
+      //
+      // 现在的顺序：先校验内容 → 把临时文件改名成二级临时名 → 用它替换目标。
+      // 每一步落地的都是完整内容，最坏结果是写入失败（返回 false），绝不留下半截文件。
+      if (!validateJsonIfJson(filePath, content)) {
+        discard(tmpPath)
+        return false
       }
-      return true
+      const swapPath = tmpPath + '.swap'
+      try {
+        renameSync(tmpPath, swapPath)
+      } catch {
+        // 二级临时名不可用（极罕见）：直接用原临时文件继续，下面统一判成败
+      }
+      try {
+        renameSync(existsSync(swapPath) ? swapPath : tmpPath, filePath)
+        return true
+      } catch {
+        discard(swapPath)
+        discard(tmpPath)
+        return false
+      }
     }
   } catch {
     try {
@@ -252,6 +294,31 @@ export function safeAtomicWriteFile(filePath: string, content: string): boolean 
     } catch {
       // ignore
     }
+    return false
+  }
+}
+
+/** 清理临时文件；失败不阻断（孤儿临时文件比半截目标文件无害） */
+function discard(path: string): void {
+  try {
+    if (existsSync(path)) unlinkSync(path)
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * 替换目标前的最后一道内容闸门：.json 目标必须是可解析的 JSON。
+ *
+ * 非 JSON 目标（如 .ponytail-active 这类纯文本 flag）不做校验直接放行——
+ * 它们本来就不是 JSON，强行 parse 只会把正常写入判失败。
+ */
+function validateJsonIfJson(filePath: string, content: string): boolean {
+  if (!filePath.toLowerCase().endsWith('.json')) return true
+  try {
+    JSON.parse(content)
+    return true
+  } catch {
     return false
   }
 }
@@ -547,6 +614,19 @@ export function createFileSink(profileDir?: string): PonytailConfigSink {
   return {
     readDefaultMode(): RuntimeMode {
       return readDiskConfig(profileDir).defaultMode
+    },
+    peekDefaultMode(): string | undefined {
+      try {
+        const raw = readConfigFileRaw(profileDir)
+        if (raw === null || raw.trim().length === 0) return undefined
+        const parsed = JSON.parse(raw) as unknown
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+        const dm = (parsed as Record<string, unknown>)['defaultMode']
+        return typeof dm === 'string' ? normalizeMode(dm) ?? undefined : undefined
+      } catch {
+        // 破损文件的自愈归 readDefaultMode；这里只回答「显式配置过没有」
+        return undefined
+      }
     },
     writeDefaultMode(mode: string): RuntimeMode | null {
       const normalized = normalizeMode(mode)

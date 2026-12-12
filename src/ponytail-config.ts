@@ -103,24 +103,11 @@ export function readConfigFileText(profileDir?: string): string | null {
   }
 }
 
-export function getDefaultMode(profileDir?: string): RuntimeMode {
-  const envMode = process.env['PONYTAIL_DEFAULT_MODE']
-  if (envMode && (RUNTIME_MODES as readonly string[]).includes(envMode.toLowerCase())) {
-    return envMode.toLowerCase() as RuntimeMode
-  }
-  try {
-    const raw = readConfigFileText(profileDir)
-    if (raw === null) return DEFAULT_MODE as RuntimeMode
-    const config = JSON.parse(raw) as Record<string, unknown>
-    const dm = config['defaultMode']
-    if (typeof dm === 'string' && (RUNTIME_MODES as readonly string[]).includes(dm.toLowerCase())) {
-      return dm.toLowerCase() as RuntimeMode
-    }
-  } catch {
-    // 不存在或解析失败则回退
-  }
-  return DEFAULT_MODE as RuntimeMode
-}
+// getDefaultMode 已删除（S3-2）：它与 PonytailConfigSink 的语义分叉——
+// 自己读 env + config.json，既不经 priority 链（patch 层缺失）也不经 sink 通道。
+// 生产路径（apply）同时注入 getDefaultMode 与 sink，这条永远是末位兜底、从不被调。
+// 需要「当前默认档」的地方一律走 resolvePriority(...).effective 或 sink.readDefaultMode()。
+//
 
 
 export interface FullConfigData {

@@ -98,6 +98,22 @@ function resolveDefaultSkillDir(configSkillDir?: string): string {
  * 而 headless 组合里它永不出现，插件将永远不挂载（连提示词与技能都没有了）。
  */
 function readService(ctx: Context, name: string): unknown {
+  // 官方无 inject 读取是 ctx.get(name, false)：直接查 store，不要求 inject（Service.get）。
+  // 注意语义：未注入时返回的是 undefined，而不是 false——第二个实参 false 表示 strict=false
+  // （cordis lib/index.js:1195 的 get(name, strict = true)，:1201 未注入时 ?.value 短路为 undefined）。
+  // 因此下面判的是 !== undefined && !== null，不能写成 truthy 判断。
+  // 属性读在 cordis 的 ctx get trap 里对未 inject 的兄弟 fiber 服务恒抛
+  // （cannot get property "settings" without inject），只能作为最后兜底——
+  // 只写属性读会让 settings 通道在真实宿主永远选不中（S1-1）。
+  try {
+    const c = ctx as unknown as { get?: (n: string, strict?: boolean) => unknown }
+    if (typeof c.get === 'function') {
+      const svc = c.get(name, false)
+      if (svc !== undefined && svc !== null) return svc
+    }
+  } catch {
+    // get 不可用或抛错（裁剪宿主）：继续走属性读兜底
+  }
   try {
     return (ctx as unknown as Record<string, unknown>)[name]
   } catch {
@@ -113,12 +129,17 @@ function readService(ctx: Context, name: string): unknown {
  * 没有时（headless / CLI —— dsh-base 的 settings 行在无 profileContext 时禁用）
  * 回退 config.json 文件通道，那些组合仍然可以改配置。
  */
-function createSinkFor(ctx: Context, profileDir?: string): PonytailConfigSink {
+function createSinkFor(
+  ctx: Context,
+  profileDir: string | undefined,
+  onWriteRejected?: () => void,
+): PonytailConfigSink {
   try {
+    const settings = readService(ctx, 'settings')
     return createSettingsSink(
-      { settings: readService(ctx, 'settings') as Parameters<typeof createSettingsSink>[0]['settings'] },
+      { settings: settings as Parameters<typeof createSettingsSink>[0]['settings'] },
       'ponytail',
-      { logger: { warn: (msg: string) => ctx.logger.warn(msg) } },
+      { logger: { warn: (msg: string) => ctx.logger.warn(msg) }, onWriteRejected },
     )
   } catch {
     return createFileSink(profileDir)
@@ -215,7 +236,14 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
   // 读不到时（mock 宿主 / 裁剪宿主）退回全局路径，行为与旧版一致。
   const profileContext = readService(ctx, 'profileContext') as { dir?: unknown } | undefined
   const profileDir = typeof profileContext?.dir === 'string' ? profileContext.dir : undefined
-  const configSink = createSinkFor(ctx, profileDir)
+  // 命令层的乐观默认值：写入发起后暂存，收到 loader/volatile-update 或被宿主拒绝时清除。
+  // 声明在 sink 之前——settings sink 的拒绝回调要直接清它（S2-2：不回收就等于永久
+  // 显示「补丁=ultra 生效中」而实盘仍是 lite）。
+  let patchOverride: string | undefined
+  const clearPatchOverride = (): void => {
+    patchOverride = undefined
+  }
+  const configSink = createSinkFor(ctx, profileDir, clearPatchOverride)
 
   // 优先级唯一真源（ADR-0006）：apply 启动判定与 UI 诊断链共用 resolvePriority，
   // env > patch（cordis 显式声明）> full，逐级 normalizeMode 归一。
@@ -228,10 +256,20 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
   // profile 补丁里的 defaultMode 是 volatile 引用：启动时读一次，之后每次求值都重读，
   // 因此官方表单改动后立刻反映到优先级链，无需重启。命令层写入的乐观值暂存 patchOverride，
   // 收到 loader/volatile-update 的 defaultMode 后清掉。
-  let patchOverride: string | undefined
+  // 读源统一（S2-1）：命令层乐观值 > 补丁 volatile 引用 > 落盘通道里的持久值。
+  // 第三级只在文件通道上有意义：settings 通道下 volatile 引用就是落盘值本身；
+  // 文件通道下它恒为 undefined，旧实现因此让重启后的落盘值被完全忽略。
+  // peek 而非 readDefaultMode：后者在「用户从未配置」时就回落 full，
+  // 会把 patch 级伪装成命中并压掉兜底级，诊断链失去判别力。
   const readPatchMode = (): string | undefined => {
+    if (patchOverride !== undefined) return patchOverride
     const fromConfig = readVolatile(resolved.defaultMode)
-    return patchOverride ?? fromConfig
+    if (fromConfig !== undefined) return fromConfig
+    try {
+      return configSink.peekDefaultMode?.()
+    } catch {
+      return undefined
+    }
   }
   const initialMode = resolvePriority({
     envRaw,
@@ -241,7 +279,12 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
   const skillDir = resolveDefaultSkillDir(resolved.skillDir)
 
   // 等级状态唯一归属：get()/set()/syncFromFile() 三方法，闭包态随 HMR 重建
-  const state = createPonytailState({ sink: configSink, storage: createDiskStorage(profileDir), profileDir })
+  const state = createPonytailState({
+    sink: configSink,
+    storage: createDiskStorage(profileDir),
+    profileDir,
+    logger: { warn: (msg: string) => ctx.logger.warn(msg) },
+  })
   // 会话启动对齐（对齐上游 ponytail-activate.js SessionStart 语义）：
   // 每次会话启动都按 resolvePriority()（env > patch > full）重写 flag，
   // 因此 /ponytail <档> 只在本会话生效，跨会话持久化必须用 /ponytail default <档>。
@@ -313,10 +356,15 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
     }
     if (touched.has('defaultMode')) {
       patchOverride = undefined
-      const newMode = readPatchMode()
-      if (newMode) {
-        state.syncGlobalModeToSessions(newMode)
-      }
+      // 必须显式区分 set 与 unset：面板「恢复默认配置」发的是 unset，
+      // 补丁引用随即变 undefined。旧实现 if (newMode) 把 unset 当成「没有事件」，
+      // 于是 currentMode 停在 ultra 而 priority.effective 已是 full，同一快照自相矛盾（S2-3）。
+      // 恒重算：unset 的语义就是回到优先级链的下一级。
+      // 且 unset 必须让跟随型会话的注入基线一起回落，否则 currentMode 对了、
+      // 注入文本仍停在旧档，同一快照照样自相矛盾。
+      const patchMode = readVolatile(resolved.defaultMode)
+      const effective = resolvePriority({ envRaw, patchMode: readPatchMode() }).effective
+      state.syncGlobalModeToSessions(effective, { rebaseBaseline: patchMode === undefined })
       ctx.logger.debug('[ponytail] 默认档已由 profile 补丁提交，乐观缓存已清除并同步活跃会话生效状态')
     }
     // 描述语言变了但目录不失效，模型侧仍读旧语言的描述（面板经 remote 能看到新值，
@@ -397,9 +445,12 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
         patchMode: readPatchMode(),
       }).effective,
     sink: configSink,
+    // set / clear 两条路径（S2-2）：写入成功才暂存乐观值；被拒或非法值走 clear，
+    // 否则诊断链会永久显示一个实盘不存在的档位。
     updateDefaultMode: (mode) => {
       patchOverride = mode
     },
+    clearDefaultMode: clearPatchOverride,
     writeDefaultMode: (mode) => configSink.writeDefaultMode(mode),
   })
 

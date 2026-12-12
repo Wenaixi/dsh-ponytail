@@ -31,8 +31,12 @@ import {
  */
 export interface PonytailStorage {
   read(): string | null
-  write(mode: string): void
-  clear(): void
+  /**
+   * 写入 flag。返回 false 表示落盘失败（磁盘满、目标被占用、权限不足）。
+   * 适配器必须如实回报：吞掉失败会让「写失败」在下游看起来像「用户关闭」。
+   */
+  write(mode: string): boolean | void
+  clear(): boolean | void
   /** 可选：读取会话状态持久化映射（解耦物理磁盘，支持测试纯内存隔离） */
   readSessions?(): Record<string, SessionModeState>
   /** 可选：写入会话状态持久化映射（解耦物理磁盘，支持测试纯内存隔离） */
@@ -42,6 +46,8 @@ export interface PonytailStorage {
 export interface PonytailStateOptions {
   /** 可选注入的存储适配器；缺省时使用内联的 DSH 配置目录磁盘实现（flag 存取已并入本模块） */
   storage?: PonytailStorage
+  /** 可选的告警出口：flag 写失败时留一条证据（S2-7：写失败不能与用户关闭混为一谈） */
+  logger?: { warn(msg: string): void }
   /**
    * 可持久化配置（默认档 + 技能禁用列表）的读写通道。缺省走 profile 内 config.json 文件实现；
    * 有 settings 服务的组合由 apply 注入 settings 实现（写入落 profile 补丁）。
@@ -69,7 +75,7 @@ export interface SessionTransitionResult {
 export interface PonytailState {
   /** 当前等级的内存视图；不触发任何文件读。null 表示关闭（'off' 由 set 归一为 null） */
   get(): string | null
-  /** 内存赢：写内存并把 flag 落盘（null → 删 flag）。flag 写失败自吞，不阻断会话 */
+  /** 内存赢：写内存并把 flag 落盘（null → 删 flag）。失败不阻断会话，但会记录写失败 */
   set(mode: string | null): void
   /** 文件优先：读 flag 纠正内存；review 直通、off/非法值→null、flag 缺失→清空 */
   syncFromFile(): void
@@ -81,12 +87,6 @@ export interface PonytailState {
   setDisabledSkills(skills: string[]): void
   /** 检查某个技能是否启用（未被禁用） */
   isSkillEnabled(name: string): boolean
-  /** 切换某个技能的状态（启用/禁用），并持久化写盘 */
-  toggleSkill(name: string, enabled?: boolean): boolean
-  /** 设置全局默认等级并持久化落盘 */
-  setDefaultMode(mode: string): void
-  /** 恢复所有默认配置（等级切回 full，启用所有技能） */
-  resetToDefaults(): void
   /** 文件优先：重读 profile 内 config.json 的 disabledSkills 重建内存 Set（外部手改文件后的收敛入口） */
   reloadDisabledSkills(): void
   /** 获取指定会话的模式状态（不存在则原子捕获当前基线新建） */
@@ -97,8 +97,12 @@ export interface PonytailState {
   markSessionEmitted(sessionId: string | undefined, mode: string | null): void
   /** 原子消费会话状态跃迁：若当前生效模式与上次发射模式不同，则原子标记并返回变动上下文；否则返回 changed: false */
   consumeSessionTransition(sessionId?: string): SessionTransitionResult
-  /** 全局配置变更时同步到已有会话的生效模式（但严禁修改 baselineMode，确保 Prompt Cache 恒定） */
-  syncGlobalModeToSessions(newDefaultMode: string): void
+  /**
+   * 全局配置变更时同步到已有会话的生效模式（默认不改 baselineMode，确保 Prompt Cache 恒定）。
+   * options.rebaseBaseline 仅供 unset（恢复默认）使用：补丁层被撤回不是会话内切档，
+   * 跟随型会话的注入基线必须回落到链上有效档，否则注入文本与 priority.effective 自相矛盾。
+   */
+  syncGlobalModeToSessions(newDefaultMode: string, options?: { rebaseBaseline?: boolean }): void
 }
 
 // flag 物理存取（原 src/ponytail-runtime.ts，C6 内联）：profile 内 .ponytail-active
@@ -115,14 +119,16 @@ export function createDiskStorage(profileDir?: string): PonytailStorage {
         return null
       }
     },
-    write: (mode) => {
-      safeAtomicWriteFile(statePath(), mode)
-    },
+    write: (mode) => safeAtomicWriteFile(statePath(), mode),
     clear: () => {
       try {
         unlinkSync(statePath())
-      } catch {
-        // ignore
+        return true
+      } catch (error: unknown) {
+        // 文件本来就不存在（ENOENT）等价于「已经清干净了」；
+        // 其余错误（EPERM/EBUSY）是真失败，必须如实回报。
+        if ((error as { code?: string })?.code === 'ENOENT') return true
+        return false
       }
     },
     readSessions: () => {
@@ -204,7 +210,12 @@ const DEFAULT_SESSION_ID = '__default__'
 
 export function createPonytailState(options?: PonytailStateOptions): PonytailState {
   const storage = options?.storage ?? createDiskStorage(options?.profileDir)
+  const logger = options?.logger
   let current: string | null = null
+  // 上一次 flag 写是否失败（S2-7）。存在它才能区分两个长得一模一样的现象：
+  // 「用户真的关掉了」与「写失败了但内存还开着」。没有这个标记时，写失败后
+  // 一次 render 就会读回 null 并把内存清空 —— set→render 后 get() 变 null。
+  let writeFailed = false
 
   const sink = options?.sink ?? createFileSink(options?.profileDir)
   let disabledSkills = new Set<string>(sink.readDisabled())
@@ -258,40 +269,26 @@ export function createPonytailState(options?: PonytailStateOptions): PonytailSta
       return !disabledSkills.has(name)
     },
 
-    toggleSkill(name: string, enabled?: boolean): boolean {
-      const targetEnabled = enabled !== undefined ? enabled : disabledSkills.has(name)
-      if (targetEnabled) {
-        disabledSkills.delete(name)
-      } else {
-        disabledSkills.add(name)
-      }
-      sink.writeDisabled(Array.from(disabledSkills))
-      return !disabledSkills.has(name)
-    },
-
-    setDefaultMode(mode: string): void {
-      const nm = normalizeMode(mode)
-      if (nm) sink.writeDefaultMode(nm)
-    },
-
-    resetToDefaults(): void {
-      sink.reset()
-      disabledSkills.clear()
-      current = 'full'
-      sessions.clear()
-      storage.write('full')
-    },
-
     reloadDisabledSkills(): void {
       disabledSkills = new Set<string>(sink.readDisabled())
     },
 
     syncToFile() {
       try {
-        if (current === null) storage.clear()
-        else storage.write(current)
-      } catch {
-        // best-effort：flag 写失败只影响跨进程可见性，不阻断当前会话
+        // 适配器以返回值回报成败（磁盘实现直接用 safeAtomicWriteFile 的布尔结果），
+        // 这里必须两边都看：返回值 false 与抛出异常都算写失败。
+        const ok = current === null ? storage.clear() : storage.write(current)
+        if (ok === false) {
+          writeFailed = true
+          logger?.warn('[ponytail] 运行等级 flag 写入失败（内存保持当前档）：存储适配器回报失败')
+          return
+        }
+        writeFailed = false
+      } catch (error: unknown) {
+        // best-effort：flag 写失败只影响跨进程可见性，不阻断当前会话。
+        // 但必须记下来：否则 syncFromFile 会把「读不到」当成「用户关闭」。
+        writeFailed = true
+        logger?.warn(`[ponytail] 运行等级 flag 写入失败（内存保持当前档）：${String(error)}`)
       }
     },
 
@@ -318,7 +315,12 @@ export function createPonytailState(options?: PonytailStateOptions): PonytailSta
         if (nm !== null || fileMode === 'review') current = fileMode
         else if (fileMode === 'off') current = null
       } else if (fileMode === null && current !== null) {
-        // DSH 单一宿主：flag 缺失即关闭（外部宿主共存语义已移除，见 ADR-0004）
+        // DSH 单一宿主：flag 缺失即关闭（fail-closed），这是 ADR-0004 明写的刻意设计。
+        //
+        // 但「上一步刚把 flag 写失败」是另一回事：文件读不到不等于用户关掉了。
+        // 若无条件清空，写失败会被静默升级成「用户关闭」，而且再也打不开——
+        // 内存档位一丢，连下一次写都失去来源（S2-7）。
+        if (writeFailed) return
         current = null
       }
     },
@@ -407,16 +409,19 @@ export function createPonytailState(options?: PonytailStateOptions): PonytailSta
       }
     },
 
-    syncGlobalModeToSessions(newDefaultMode: string): void {
+    syncGlobalModeToSessions(newDefaultMode: string, options?: { rebaseBaseline?: boolean }): void {
       const normalized = normalizeMode(newDefaultMode)
       if (!normalized) return
       current = normalized === 'off' ? null : normalized
       this.syncToFile()
       // 对已有会话：保持 baselineMode 绝对不变（保护前缀缓存）；
-      // 仅同步那些从未显式设置过的跟随型会话，保护用户的明确意图
+      // 仅同步那些从未显式设置过的跟随型会话，保护用户的明确意图。
+      // 例外是 unset（恢复默认，options.rebaseBaseline）：补丁层被撤回不是会话内切档，
+      // 跟随型会话的注入基线不回落到 current，注入文本就停在旧档（S2-3）。
       for (const session of sessions.values()) {
         if (!session.explicitlySet) {
           session.effectiveMode = current
+          if (options?.rebaseBaseline && current) session.baselineMode = current
         }
       }
       savePersistedSessions(sessions)

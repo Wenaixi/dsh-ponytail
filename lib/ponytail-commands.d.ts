@@ -19,6 +19,8 @@ export interface CommandParseResult {
     persistDefault?: {
         mode: string;
     } | null;
+    /** 未知参数（既不是 off/lite/full/ultra，也不是 default）：调用方应告警而非静默兜底 */
+    unknownArg?: string;
 }
 /**
  * 从单条消息 content 结构中提取纯文本
@@ -47,6 +49,12 @@ export interface CommandDispatcherEnv {
     writeDefaultMode?: (mode: string) => RuntimeMode | null;
     /** 写盘成功后同步外部默认档判定源（如 apply 的 patchMode），使命令层/UI 即时反映用户意图 */
     updateDefaultMode?: (mode: RuntimeMode) => void;
+    /**
+     * 写入未生效时清除乐观值（S2-2）。
+     * 两种触发：sink 回报非法值（返回 null），或宿主拒绝写入（sink 的拒绝回调）。
+     * set 与 clear 必须是两条路径：只 set 不 clear 会让诊断链永久显示一个实盘不存在的档位。
+     */
+    clearDefaultMode?: () => void;
 }
 export interface CommandDispatchResult {
     handled: boolean;

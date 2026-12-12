@@ -38,6 +38,14 @@ export interface SettingsLike {
 export interface PonytailConfigSink {
     /** 当前默认档；未配置时回落到内置兜底 */
     readDefaultMode(): RuntimeMode;
+    /**
+     * 持久通道里「用户显式配置过」的默认档；未配置返回 undefined。
+     *
+     * 与 readDefaultMode 的区别只在「未配置」这一态：后者必须给调用方一个可用值，
+     * 因此回落 full；而诊断链的 patch 级要能表达「这一级没说话」，
+     * 一旦用它回填就会被伪装成命中并压掉兜底级。
+     */
+    peekDefaultMode?(): string | undefined;
     /** 写入默认档；非法档返回 null 且不写入 */
     writeDefaultMode(mode: string): RuntimeMode | null;
     /** 当前禁用的技能名列表 */
@@ -51,6 +59,12 @@ export interface SettingsSinkOptions {
     logger?: {
         warn(msg: string): void;
     };
+    /**
+     * 写入被宿主拒绝（schema 校验 / revision 冲突 / 上层补丁覆盖）后的回调。
+     * 存在它才可能回收命令层的乐观值：sink 自己只知道「这次写没落地」，
+     * 不知道该把谁改回真实值。
+     */
+    onWriteRejected?: () => void;
 }
 export declare function createSettingsSink(ctx: {
     settings?: SettingsLike | null;

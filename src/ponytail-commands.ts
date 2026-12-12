@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto'
 import type { PonytailState } from './ponytail-state.js'
 import { isMainSkillDisabled } from './ponytail-state.js'
 import {
-  getDefaultMode,
+  normalizeMode,
   resolveSessionId,
   type RuntimeMode,
 } from './ponytail-config.js'
+import { resolvePriority } from './ponytail-priority.js'
 import type { PonytailConfigSink } from './ponytail-settings.js'
 import { renderModeUpdate } from './ponytail-instructions.js'
 
@@ -29,6 +30,8 @@ export interface CommandParseResult {
   deactivate?: boolean
   reportOnly?: boolean
   persistDefault?: { mode: string } | null
+  /** 未知参数（既不是 off/lite/full/ultra，也不是 default）：调用方应告警而非静默兜底 */
+  unknownArg?: string
 }
 
 /**
@@ -109,8 +112,9 @@ export function parsePonytailCommand(
         mode: (currentMode as RuntimeMode | null) ?? getDefault(),
       }
     }
-    // 未知参数：对齐上游 mode-tracker 的 else 兜底切默认等级
-    return { handled: true, switched: true, mode: getDefault() }
+    // 未知参数：保留上游 mode-tracker 的 else 兜底（切默认等级），
+    // 但必须把非法值带出去告警：静默切档会让用户以为「/ponytail ultraa」生效了（S3-1）。
+    return { handled: true, switched: true, mode: getDefault(), unknownArg: arg }
   }
 
   return { handled: false, switched: false }
@@ -131,6 +135,12 @@ export interface CommandDispatcherEnv {
   writeDefaultMode?: (mode: string) => RuntimeMode | null
   /** 写盘成功后同步外部默认档判定源（如 apply 的 patchMode），使命令层/UI 即时反映用户意图 */
   updateDefaultMode?: (mode: RuntimeMode) => void
+  /**
+   * 写入未生效时清除乐观值（S2-2）。
+   * 两种触发：sink 回报非法值（返回 null），或宿主拒绝写入（sink 的拒绝回调）。
+   * set 与 clear 必须是两条路径：只 set 不 clear 会让诊断链永久显示一个实盘不存在的档位。
+   */
+  clearDefaultMode?: () => void
 }
 
 export interface CommandDispatchResult {
@@ -151,10 +161,14 @@ export interface CommandDispatcher {
  */
 export function createCommandDispatcher(env: CommandDispatcherEnv): CommandDispatcher {
   // 读归优先级链（宿主注入的综合判定源优先，实时感知环境变量与易失引用），写归持久通道接缝（sink 优先）
-  const getDef = env.getDefaultMode ?? (env.sink ? (() => env.sink!.readDefaultMode()) : getDefaultMode)
-  const writeDef = env.sink
+  // 末位兜底改走优先级链（S3-2）。旧兜底 getDefaultMode 自己读 env + config.json，
+  // 既缺 patch 层也不经 sink，与生产判定源分叉；且 apply 总会注入 env.getDefaultMode，
+  // 使这条兜底在生产路径永不命中。真正被用到的只有「既无注入源又无 sink」的极简宿主。
+  const getDef = env.getDefaultMode ?? (env.sink ? (() => env.sink!.readDefaultMode()) : () => resolvePriority({}).effective)
+  // 写入结果必须如实回报：null / false 表示没落地，调用方据此回退乐观值（S2-2）。
+  const writeDef: (mode: string) => RuntimeMode | null = env.sink
     ? ((mode: string) => env.sink!.writeDefaultMode(mode))
-    : (env.writeDefaultMode ?? ((mode: string) => env.state.set(mode)))
+    : (env.writeDefaultMode ?? ((mode: string) => { env.state.set(mode); return normalizeMode(mode) }))
 
   function dispatchText(rawText: string, sessionId?: string): CommandDispatchResult {
     const text = String(rawText ?? '').trim()
@@ -163,6 +177,9 @@ export function createCommandDispatcher(env: CommandDispatcherEnv): CommandDispa
       : env.state.get()
     const result = parsePonytailCommand(text, currentMode, getDef)
     if (!result.handled) return { handled: false, switched: false }
+    if (result.unknownArg !== undefined) {
+      env.logger.warn?.(`[ponytail] 未知参数 "${result.unknownArg}" 已忽略，回退到默认等级 ${getDef()}；可用值：lite / full / ultra / off`)
+    }
 
     const applySessionMode = (m: string | null) => {
       if (typeof env.state.setSessionMode === 'function') {
@@ -182,6 +199,13 @@ export function createCommandDispatcher(env: CommandDispatcherEnv): CommandDispa
       const targetMode = result.persistDefault.mode
       if (targetMode === 'off' || targetMode === 'lite' || targetMode === 'full' || targetMode === 'ultra') {
         const written = writeDef(targetMode)
+        // writeDef 返回 null / false 表示没落地（非法值或通道拒绝）。
+        // 此时既不能暂存乐观值，还要把可能残留的旧乐观值清掉（S2-2）。
+        if (!written) {
+          env.clearDefaultMode?.()
+          env.logger.warn?.(`[ponytail] 默认等级写入未生效：${targetMode}（已回退到真实值）`)
+          return { handled: true, switched: false }
+        }
         env.logger.info(`[ponytail] 默认等级已持久化：${written}`)
         // 用户最新意图即时生效：同步外部判定源（apply 的 patchMode）
         env.updateDefaultMode?.(targetMode)

@@ -10,6 +10,8 @@
     "skills/",
     "assets/logo.png",
     "assets/icon.png",
+    "assets/benchmark-3model.svg",
+    "assets/benchmark-agentic.svg",
     "locale/",
     "cordis.patch.yml",
     "README.md",
@@ -19,7 +21,6 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/build-client.mjs",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src --ext .ts 2>&1 || echo \"(no eslint config — skipped)\"",
     "verify": "node scripts/verify.mjs",
     "docs:verify": "node scripts/docs-verify.mjs",
     "version:set": "node scripts/version.mjs",
@@ -44,17 +45,17 @@
     "yaml": "^2.4.2"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/cordis": "^4.2.0-alpha.4",
     "@deepseek-ai/dsh-skill": ">=0.2.2-rc.1",
     "@deepseek-ai/dsh-typert-protocol": ">=0.2.2-rc.1",
-    "@deepseek-ai/schemastery": "^3.19.0",
+    "@deepseek-ai/schemastery": "^3.20.0-alpha.4",
     "react": "^18.2.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-skill": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.1",
-    "@deepseek-ai/schemastery": "^3.19.0",
+    "@deepseek-ai/cordis": "~4.2.0-alpha.4",
+    "@deepseek-ai/dsh-skill": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-alpha.1",
+    "@deepseek-ai/schemastery": "~3.20.0-alpha.4",
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0"
   },
@@ -93,7 +94,7 @@
   ],
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.2-rc.1 <=0.2.3-alpha.4"
+    "dsh": ">=0.2.2-rc.1 <0.3.0"
   },
   "publishConfig": {
     "access": "public"
