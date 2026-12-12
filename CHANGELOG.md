@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [5.6.11] - 2026-12-12
+
 ### Changed
 
 - **对齐 DSH 0.3.0-alpha.1 基线**：devDeps 升到 cordis `~4.2.0-alpha.4`、
