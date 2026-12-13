@@ -49,7 +49,7 @@
     "@deepseek-ai/dsh-skill": ">=0.2.2-rc.1",
     "@deepseek-ai/dsh-typert-protocol": ">=0.2.2-rc.1",
     "@deepseek-ai/schemastery": "^3.20.0",
-    "react": "^18.2.0"
+    "react": "^19.3.1"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.0",
