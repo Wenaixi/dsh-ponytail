@@ -6,6 +6,33 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **对齐 DSH 0.3.0-rc.1 基线**：devDeps 升到 cordis `~4.2.0`、schemastery `~3.20.0`、
+  `dsh-skill` / `dsh-typert-protocol` `0.3.0-rc.1`；peer 同步改为 `^4.2.0` 与 `^3.20.0`。
+  cordis 与 schemastery 由 alpha 线进入正式版，`^4.2.0` / `^3.20.0` 同时覆盖正式版与
+  `4.2.x` / `3.20.x` 后续补丁，声明不再依赖预发布标签。
+- **`engines.dsh` 保持 `>=0.2.2-rc.1 <0.3.0` 不变**：rc.1 是该区间内的预发布，宿主判定
+  为兼容；上界仍须在 `0.3.0` 正式版前停住。`dsh-skill` / `dsh-typert-protocol` 的 peer
+  下界一并保持 `>=0.2.2-rc.1`，与 `scripts/verify-engine.mjs` 的同代门禁一致。
+- **C36 增补当前基线的显式断言**：`0.3.0-rc.1` 必须单列判定为兼容，`0.3.0-alpha.1` 必须
+  继续放行。此前它只出现在兼容集合里，单条断言仍锚在 alpha.1，上界一旦被收窄到锚定
+  某个预发布，集合里的成员不会拦住，单列断言会。
+- **`pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 同步到正式版**：cordis `4.2.0`、
+  schemastery `3.20.0`、`dsh-*` 全家族 `0.3.0-rc.1`、cosmokit `1.10.0`。旧条目里的
+  alpha.4 / alpha.1 值已随依赖树一起替换。
+
+### Compatible
+
+- **官方破坏性变更核对**：宿主 `docs/upgrade-guide/` 从 `v0.3.0-alpha.1` 起唯一的条目是
+  `@deepseek-ai/dsh-client-ui-rewind` 移除（含 `ctx.rewind` 服务与 `rewind` Remote）。
+  本插件既未安装也未引用该 bundle，`cordis.patch.yml` 无 `id: rewind` 行，`src/` 无
+  `ctx.rewind` 调用，因此不受影响。
+- **cordis 4.2.0 正式版的 API 面复核**：`ctx.effect`（立即执行工厂）、
+  `ctx.get(name, strict)`（不要求 inject 的 store 查询）、`ctx.plugin(...)`、
+  `ctx.logger`、`ctx.on(...)` 的签名与 alpha 线一致；`ctx.root` 仍为
+  `Symbol.for("cordis.root")`，本仓 `src/` 零处读取。
+
 ## [5.6.11] - 2026-12-12
 
 ### Changed
