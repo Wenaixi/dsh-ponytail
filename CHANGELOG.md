@@ -12,6 +12,22 @@
   `dsh-skill` / `dsh-typert-protocol` `0.3.0-rc.1`；peer 同步改为 `^4.2.0` 与 `^3.20.0`。
   cordis 与 schemastery 由 alpha 线进入正式版，`^4.2.0` / `^3.20.0` 同时覆盖正式版与
   `4.2.x` / `3.20.x` 后续补丁，声明不再依赖预发布标签。
+- **React 19 客户端运行时对齐（rc.1 适配的遗漏项）**：`peerDependencies.react` 由
+  `^18.2.0` 升到 `^19.3.1`。DSH 0.2.3-alpha.2 起客户端外壳由 React 18.3 改为 React 19.3，
+  官方升级指南明写「DSH 不再支持 React 18」；本仓不用 React，但浏览器侧 `lib/client.js`
+  确实 `require("react")`，声明留在 18 会让 pnpm 按旧 peer 装一份 `react@18.3.1`
+  （实测旧 lockfile 就是它），宿主按 rc.1 的模块表收窄后整个 client factory 加载失败、
+  配置面板静默消失。
+  实测依据：rc.1 的 `@deepseek-ai/dsh-client-ui-react/package.json` 里 `react` 与
+  `react-dom` 的 devDependencies 都是 `^19.3.1`；本次 `pnpm install` 前后本仓
+  依赖变动正是 `react 18.3.1 -> react 19.3.1`。
+- **补齐 C37 客户端运行时契约门禁**：断言 `peerDependencies.react` 必须落在 `^19.3.1` 线
+  （caret 形态、major 19、下界不低于 19.3.1）；`react-dom` / `@types/react` /
+  `@types/react-dom` / `devDependencies.react` 一旦被补上，各自按官方迁移规则校验
+  （运行时 caret、类型包 `~19.3`）；并断言 `scripts/build-client.mjs` 与 `lib/client.js`
+  不得出现裸 `JSX.Element`（React 19 类型里全局 `JSX` 命名空间已移除，应写
+  `React.JSX.Element`）。可失败检验：把 peer 改回 `^18.2.0` 立即以 `18 !== 19` 变红；
+  往产物注入一行裸 `JSX.Element` 同样变红。
 - **`engines.dsh` 保持 `>=0.2.2-rc.1 <0.3.0` 不变**：rc.1 是该区间内的预发布，宿主判定
   为兼容；上界仍须在 `0.3.0` 正式版前停住。`dsh-skill` / `dsh-typert-protocol` 的 peer
   下界一并保持 `>=0.2.2-rc.1`，与 `scripts/verify-engine.mjs` 的同代门禁一致。

@@ -2616,6 +2616,101 @@ test('C36 宿主版本兼容性判定: engines.dsh 覆盖 0.2.2-rc.1 到 0.3.0 �
   assert.equal(hostSatisfiesRange('0.2.2-rc.1', peerSkill), true)
   assert.equal(hostSatisfiesRange('0.2.2', peerSkill), true)
 })
+
+test('C37 客户端运行时契约: react peer 必须落在 ^19.3.1 线（DSH rc.1 已不再支持 React 18）', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const { resolve, dirname } = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+
+  const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+  const pkg = JSON.parse(await readFile(resolve(rootDir, 'package.json'), 'utf8'))
+  const clientArtifact = await readFile(resolve(rootDir, 'lib', 'client.js'), 'utf8')
+
+  // 前提断言：本插件确实在浏览器侧消费 react。若将来产物不再 require("react")，
+  // 这条门禁的存在理由就消失了，应连同本用例一起删掉，而不是留着恒真。
+  assert.ok(
+    /require\("react"\)/.test(clientArtifact),
+    'lib/client.js 应经浏览器共享模块表 require("react")（否则本条 react 声明门禁失去对象）',
+  )
+
+  // 解析 ^x.y.z：只接受 caret 形态。caret 在本仓是刻意的——宿主提供的是浏览器模块表里的
+  // 单一份 React，插件声明的作用是「声明最低可用的运行时代」，不是锁定副本版本。
+  function parseCaret(range) {
+    const m = typeof range === 'string' ? range.match(/^\^(\d+)\.(\d+)\.(\d+)$/) : null
+    if (!m) return null
+    return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) }
+  }
+
+  function atLeast(v, major, minor, patch) {
+    if (v.major !== major) return v.major > major
+    if (v.minor !== minor) return v.minor > minor
+    return v.patch >= patch
+  }
+
+  // 19.3.1 是本条的基准线：DSH 0.2.3-alpha.2 起客户端外壳由 React 18.3 改为 19.3，
+  // 升级指南明写「DSH 不再支持 React 18」。声明留在 ^18.2.0 的后果不是报错而是
+  // pnpm 按旧 peer 装一份 react 18（实测 lockfile 里就是 react@18.3.1），
+  // 随后宿主收窄模块表 → 整个 client factory 加载失败 → 配置面板静默消失。
+  const REACT_BASE = [19, 3, 1]
+
+  // 1. react peer：必须有、必须 caret、必须 major 19、下界不低于 19.3.1
+  const reactPeer = pkg.peerDependencies?.react
+  assert.ok(reactPeer, 'peerDependencies.react 必须显式声明（宿主按它决定客户端模块表是否放行）')
+  const reactV = parseCaret(reactPeer)
+  assert.ok(reactV, `peerDependencies.react 必须是 ^x.y.z 形态，实际是 ${reactPeer}`)
+  assert.equal(reactV.major, REACT_BASE[0], `peerDependencies.react 的 major 必须是 ${REACT_BASE[0]}（React 18 已不被 DSH 支持），实际是 ${reactPeer}`)
+  assert.ok(
+    atLeast(reactV, ...REACT_BASE),
+    `peerDependencies.react 的下界不得低于 ${REACT_BASE.join('.')}，实际是 ${reactPeer}`,
+  )
+
+  // 2. react-dom / 类型包：官方迁移第 1 步要求同步抬到同一条线。
+  //    本仓当前未声明，循环体因此为空；一旦有人为了某个组件补上声明，
+  //    这里就是拦住「补了但补成 18」的那道闸。
+  const peerReactDom = pkg.peerDependencies?.['react-dom']
+  if (peerReactDom !== undefined) {
+    const v = parseCaret(peerReactDom)
+    assert.ok(v, `peerDependencies.react-dom 必须是 ^x.y.z 形态，实际是 ${peerReactDom}`)
+    assert.equal(v.major, REACT_BASE[0], `peerDependencies.react-dom 的 major 必须是 ${REACT_BASE[0]}，实际是 ${peerReactDom}`)
+    assert.ok(atLeast(v, ...REACT_BASE), `peerDependencies.react-dom 的下界不得低于 ${REACT_BASE.join('.')}，实际是 ${peerReactDom}`)
+  }
+  // 类型包用 ~19.3（契约是 minor 线），与运行时 caret 的写法差异是刻意的，不要「统一」。
+  for (const name of ['@types/react', '@types/react-dom']) {
+    for (const field of ['peerDependencies', 'devDependencies']) {
+      const range = pkg[field]?.[name]
+      if (range === undefined) continue
+      const m = String(range).match(/^~(\d+)\.(\d+)$/)
+      assert.ok(m, `${field} 的 ${name} 必须是 ~x.y 形态，实际是 ${range}`)
+      assert.equal(Number(m[1]), 19, `${field} 的 ${name} 必须落在 19 代，实际是 ${range}`)
+      assert.ok(Number(m[2]) >= 3, `${field} 的 ${name} 的 minor 不得低于 3，实际是 ${range}`)
+    }
+  }
+
+  // 3. devDependencies.react：仅当构建真的需要时才该存在。
+  //    本仓客户端产物由 scripts/build-client.mjs 以字符串模板生成，src/ 无 JSX、
+  //    无 react import，因此构建不需要 devDependencies.react —— 不补。
+  //    但若有人补了（例如引入 JSX 编译），必须同样是 19 线，不能绕过上面第 1 条。
+  const reactDev = pkg.devDependencies?.react
+  if (reactDev !== undefined) {
+    const v = parseCaret(reactDev)
+    assert.ok(v, `devDependencies.react 必须是 ^x.y.z 形态，实际是 ${reactDev}`)
+    assert.equal(v.major, REACT_BASE[0], `devDependencies.react 的 major 必须是 ${REACT_BASE[0]}，实际是 ${reactDev}`)
+    assert.ok(atLeast(v, ...REACT_BASE), `devDependencies.react 的下界不得低于 ${REACT_BASE.join('.')}，实际是 ${reactDev}`)
+  }
+
+  // 4. 代码面：全局 JSX 命名空间在 React 19 类型里已移除，出现裸 JSX.Element 会 TS2503。
+  //    本仓客户端是 createElement 字符串产物，src/ 与产物都应零处出现；
+  //    这条断言防止以后有人改写成 TSX 时把旧写法带进来。
+  const srcFiles = ['scripts/build-client.mjs', 'lib/client.js']
+  for (const rel of srcFiles) {
+    const code = await readFile(resolve(rootDir, rel), 'utf8')
+    assert.ok(
+      !/\bJSX\.Element\b/.test(code),
+      `${rel} 不得出现裸 JSX.Element（React 19 下全局 JSX 命名空间已移除，应写 React.JSX.Element）`,
+    )
+  }
+})
+
 // ---------------------------------------------------------------------------
 // S1-1 / S2-1 / S2-3 / S2-7 回归锁（每条都先证明旧代码变红）
 // ---------------------------------------------------------------------------
