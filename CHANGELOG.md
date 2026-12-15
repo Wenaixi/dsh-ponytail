@@ -4,6 +4,47 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [5.6.13] - 2026-12-15
+
+### Changed
+
+- **`engines.dsh` 统一为 `>=0.3.0-0 <=0.3.99`**：弃 `<0.3.0` 支持（0.2.x 旧宿主不再被接受）。
+  下界带 `-0` 是刻意的：字面 `>=0.3.0` 在宿主 `includePrerelease` 判定下会拒掉当前最新发布的
+  `0.3.0-rc.2`（实测 `satisfies('0.3.0-rc.2','>=0.3.0',includePrerelease)=false`），
+  `>=0.3.0-0` 放行 0.3.0 整条预发布线（alpha/rc）到正式版 `0.3.0`，但拒绝一切 `<0.3.0`；
+  上界 `<=0.3.99` 放行 `0.3.x` 全部补丁（`0.3.0`、`0.3.99`），拒绝 `0.3.100` 与 `0.4.0`。
+  此前钉死单个 rc 的精确上界（`<=0.3.0-rc.3`）意味着宿主每发一个 rc 都要跟着抬端点，本次一并退役。
+- **`@deepseek-ai/dsh-skill` / `@deepseek-ai/dsh-typert-protocol` peer 下限抬到 `>=0.3.0-0`**，
+  与 `engines.dsh` 同代（`scripts/verify-engine.mjs` 同代门禁仍判 0.3.0 代通过）；
+  保持开放上界不加 `<=0.3.99`，上界由 `engines.dsh` 独占门禁。cordis peer `^4.2.0`、
+  schemastery peer `^3.20.0`、react peer `^19.3.1` 均已在目标线，不动。
+- **C36 同步为新语义**：形态断言下限 `0.3.0-0`、上界 `0.3.99`；必过集合换成
+  `0.3.0-alpha.1`、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0`、`0.3.99`（及下界端点 `0.3.0-0`），
+  必拒集合换成 `0.2.3-alpha.4`、`0.2.2-rc.5`、`0.3.100`、`0.4.0`；
+  4b 独立断言同步（`0.3.0` 正式版由拒改放行，新增 `0.3.99` 放行 / `0.3.100`、`0.4.0` 拒绝判别点）；
+  第 5 步 peer 期望值改为 `>=0.3.0-0`。可失败检验：把区间改回旧值 `>=0.2.2-rc.1 <=0.3.0-rc.3`，
+  C36 先命中形态断言（下限 `0.2.2-rc.1 !== 0.3.0-0`）变红。
+- **`scripts/verify-engine.test.mjs` 示例基线同步到 0.3.0 代**：接受用例改用
+  `>=0.3.0-0 <=0.3.99` 与 `>=0.3.0-0`，拒绝用例保持「旧代 engines + 新代 peer」的矛盾形态；
+  非 dsh peer 忽略用例改用当前真实 peer 线（react `^19.3.1`、cordis `~4.2.0`、schemastery `^3.20.0`）。
+- **`docs/compatibility.md` 第五节同步**：声明改写为 `>=0.3.0-0 <=0.3.99`，
+  补 `-0` 下界的实测依据与 `<=0.3.99` 上界语义，退役「每发一个预发布都要抬端点」的旧纪律表述。
+- **清理残留核查（本轮零代码删除）**：全仓搜索 `ctx.root` 字符串回退、`agents.register`、
+  `rewind`、`JSX.Element` 裸写、`useRef` 无初值、`4.1.0`，`src/` 与 `cordis.patch.yml`、
+  `scripts/build-client.mjs` 均为零命中（客户端零 JSX、零 `useRef`，见 C37）；`fallback` 字面量
+  均为优先级链第三级语义（`src/ponytail-priority.ts`），非旧版本兼容分支，保留。
+  `CHANGELOG` 历史版本段落不算残留，未动。
+
+### Compatible
+
+- **开发依赖未升 rc.2**：`devDependencies` 中 `@deepseek-ai/dsh-skill` /
+  `@deepseek-ai/dsh-typert-protocol` 仍为 `0.3.0-rc.1`。本机无 pnpm/corepack，
+  `npx pnpm add` 因 `ERR_PNPM_IGNORED_BUILDS`（安装脚本未放行）未落盘、
+  `pnpm update` 被拒（间接依赖不可指定版本）、npm 侧未在 ponytail 目录成功刷版，
+  均未生成可用的 lockfile 变更，按规则还原为 rc.1 真值；装上 pnpm 后再单独刷这一代。
+  官方基线真值（2026-12-15）：DSH 最新 `0.3.0-rc.2`、cordis `4.2.0`、schemastery `3.20.0`、
+  客户端 React `^19.3.1`，与本次 peer 声明一致。
+
 ## [5.6.12] - 2026-12-13
 
 ### Changed

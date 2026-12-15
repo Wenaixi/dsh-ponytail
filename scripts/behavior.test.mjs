@@ -2449,7 +2449,7 @@ test('C35 拓扑解耦与会话提取: resolveSessionId 多通道统一解析与
   assert.equal(resolveSessionId({ session: {} }), undefined)
 })
 
-test('C36 宿主版本兼容性判定: engines.dsh 精确覆盖 0.2.2-rc.1 到 0.3.0-rc.3', async () => {
+test('C36 宿主版本兼容性判定: engines.dsh 统一覆盖 0.3.0 整条线（>=0.3.0-0 <=0.3.99）', async () => {
   const { readFile } = await import('node:fs/promises')
   const { resolve, dirname } = await import('node:path')
   const { fileURLToPath } = await import('node:url')
@@ -2460,16 +2460,14 @@ test('C36 宿主版本兼容性判定: engines.dsh 精确覆盖 0.2.2-rc.1 到 0
   // 1. 验证 package.json 中关键字段存在
   assert.ok(pkg.engines?.dsh, 'package.json 必须显式声明 engines.dsh')
   const dshRange = pkg.engines.dsh
-  // 下限 0.2.2-rc.1（DSH 0.2.2 代 API 起点），上界 <=0.3.0-rc.3（含 rc.3，最高只支持到这里；当前最高已发布 rc.2，rc.3 预埋）。
-  // 上界既不能钉死某个 alpha（宿主发下一个 alpha 时全部插件被静默跳过），
-  // 也不能写裸 `0.3.0-rc.3`（无比较符）：那会把 0.3.0-alpha.1 判为不兼容，
-  // 也不能写 <-0 哨兵：semver 里 0.3.0-0 小于 0.3.0-alpha.1，<0.3.0-0 会把整条预发布线
-  // 判为不兼容（实测 0.3.0-alpha.1 = false）。宽松的 <0.3.0 又会错误放行 0.3.0-rc.4，
-  // 因此改为精确闭区间 <=0.3.0-rc.3。
+  // 下限 >=0.3.0-0：-0 表示放行 0.3.0 整条预发布线（alpha/rc）到正式版 0.3.0，
+  // 但拒绝一切 0.3.0 以下版本。字面写 >=0.3.0 在宿主 includePrerelease 判定下会拒掉
+  // 当前最新发布的 0.3.0-rc.2（实测 satisfies('0.3.0-rc.2','>=0.3.0',includePrerelease)=false）。
+  // 上界 <=0.3.99：放行 0.3.x 全部补丁（0.3.0 正式版、0.3.99），拒绝 0.3.100 与 0.4.0。
   const bound = dshRange.match(/^>=([^\s]+)\s+<=([^\s]+)$/)
   assert.ok(bound, `engines.dsh 必须是 ">=下限 <=上界" 形态，实际是 ${dshRange}`)
-  assert.equal(bound[1], '0.2.2-rc.1', 'engines.dsh 下限必须为 0.2.2-rc.1')
-  assert.equal(bound[2], '0.3.0-rc.3', 'engines.dsh 上界必须精确到 0.3.0-rc.3（含 rc.3，拒 rc.4 及以后）')
+  assert.equal(bound[1], '0.3.0-0', 'engines.dsh 下限必须为 0.3.0-0（放行 0.3.0 预发布线，拒 <0.3.0）')
+  assert.equal(bound[2], '0.3.99', 'engines.dsh 上界必须为 0.3.99（放行 0.3.x，拒 0.3.100/0.4.0）')
 
   // 2. 自包含 SemVer 2.0 规范解析与比较函数（对齐宿主 includePrerelease 判定语义）
   function parseSemVer(v) {
@@ -2534,23 +2532,14 @@ test('C36 宿主版本兼容性判定: engines.dsh 精确覆盖 0.2.2-rc.1 到 0
     throw new Error(`Unexpected range pattern: ${range}`)
   }
 
-  // 3. 必须通过兼容断言的目标版本集合
+  // 3. 必须通过兼容断言的目标版本集合（新区间 >=0.3.0-0 <=0.3.99）
   const compatibleVersions = [
-    '0.2.2-rc.1',
-    '0.2.2-rc.5',
-    '0.2.2',
-    '0.2.3-alpha.2',
-    '0.2.3-alpha.4',
-    '0.2.3-alpha.5',
-    '0.2.3',
-    // 0.3.0 的预发布线在 <=0.3.0-rc.3 之前必须放行：只是预发布，不代表 API 换了代。
-    // <-0 哨兵写法会把这些判为不兼容；放宽到 <0.3.0 又会多放行 rc.4。
     '0.3.0-0',
     '0.3.0-alpha.1',
-    '0.3.0-alpha.2',
     '0.3.0-rc.1',
     '0.3.0-rc.2',
-    '0.3.0-rc.3',
+    '0.3.0',
+    '0.3.99',
   ]
 
   for (const v of compatibleVersions) {
@@ -2561,20 +2550,14 @@ test('C36 宿主版本兼容性判定: engines.dsh 精确覆盖 0.2.2-rc.1 到 0
     )
   }
 
-  // 4. 必须拦截的版本：低于下限的旧版，以及高于精确上界的版本
+  // 4. 必须拦截的版本：0.3.0 以下的一切版本，以及高于 0.3.99 的版本
   const incompatibleVersions = [
-    '0.1.7-rc.2',
-    '0.1.8',
-    '0.2.0-rc.1',
-    '0.2.0-rc.2',
-    '0.2.1-rc.2',
-    '0.2.1',
-    // 精确上界的核心：rc.4 比 rc.3 大，必须拒。宽松 <0.3.0 会错误接受它。
-    '0.3.0-rc.4',
-    '0.3.0',
-    '0.3.1-alpha.1',
-    '0.4.0-alpha.1',
-    '1.0.0',
+    '0.2.3-alpha.4',
+    '0.2.2-rc.5',
+    '0.2.2-rc.1',
+    '0.2.3',
+    '0.3.100',
+    '0.4.0',
   ]
 
   for (const v of incompatibleVersions) {
@@ -2587,62 +2570,74 @@ test('C36 宿主版本兼容性判定: engines.dsh 精确覆盖 0.2.2-rc.1 到 0
 
   // 4b. 上界语义的独立断言（任务要求的可失败检验）。
   // 单独列出而不只藏在集合里：集合改成员时不会静默弱化下面这几条。
-  // 0.3.0-rc.2 是当前已发布的最高基线，0.3.0-rc.3 是声明允许的最高版本（预埋，发布后自动放行）：
-  // 两者都必须单列，任何把上界收窄到锚定 rc 之前的写法都会在这里立刻变红。
   assert.equal(
     hostSatisfiesRange('0.3.0-rc.2', dshRange),
     true,
     '当前已发布最高版 0.3.0-rc.2 必须判定兼容（否则插件在真机上被宿主跳过）'
   )
   assert.equal(
-    hostSatisfiesRange('0.3.0-rc.3', dshRange),
+    hostSatisfiesRange('0.3.0-0', dshRange),
     true,
-    '声明上界 0.3.0-rc.3 必须判定兼容（闭区间含端点，rc.3 发布后自动放行）'
+    '下限端点 0.3.0-0 必须判定兼容（闭区间含下界）'
   )
   assert.equal(
     hostSatisfiesRange('0.3.0-alpha.1', dshRange),
     true,
-    '0.3.0-alpha.1 必须保持兼容（上一代基线不得被本次升级收窄）'
-  )
-  // 精确上界的判别点：rc.4 只比 rc.3 大一个预发布序号，必须被拒。
-  // 宽松的 <0.3.0 会错误接受它，这条单列断言就是「宽松写法必须变红」的依据。
-  assert.equal(
-    hostSatisfiesRange('0.3.0-rc.4', dshRange),
-    false,
-    '0.3.0-rc.4 必须判定不兼容（上界精确到 rc.3，宽松 <0.3.0 会误放行）'
+    '0.3.0-alpha.1 必须保持兼容（-0 下界放行整条 0.3.0 预发布线）'
   )
   assert.equal(
     hostSatisfiesRange('0.3.0', dshRange),
+    true,
+    '0.3.0 正式版必须判定兼容（新区间放行到 0.3.99）'
+  )
+  assert.equal(
+    hostSatisfiesRange('0.3.99', dshRange),
+    true,
+    '上界端点 0.3.99 必须判定兼容（闭区间含上界）'
+  )
+  assert.equal(
+    hostSatisfiesRange('0.2.3-alpha.4', dshRange),
     false,
-    '0.3.0 正式版必须判定不兼容（上界必须在正式版前停住）'
+    '0.3.0 以下版本必须判定不兼容（<0.3.0 不再支持）'
+  )
+  assert.equal(
+    hostSatisfiesRange('0.3.100', dshRange),
+    false,
+    '0.3.100 必须判定不兼容（上界精确到 0.3.99）'
+  )
+  assert.equal(
+    hostSatisfiesRange('0.4.0', dshRange),
+    false,
+    '0.4.0 必须判定不兼容（0.4 代未验证）'
   )
 
   // 4c. 比较器必须同时支持三种上界形态，且不剥离任何后缀。
   // 防止后人为了「简化」把 -0 哨兵剥掉，从而让 <-0 形态反向放行整条预发布线；
-  // 同时锁死闭区间 <= 是「含端点」语义（否则 rc.3 自己会被拒，插件在真机上被跳过）。
+  // 同时锁死闭区间 <= 是「含端点」语义（否则上界自己会被拒，插件在真机上被跳过）。
   assert.equal(
-    hostSatisfiesRange('0.3.0-alpha.1', '>=0.2.2-rc.1 <0.3.0-0'),
+    hostSatisfiesRange('0.3.0-alpha.1', '>=0.3.0-0 <0.3.0-0'),
     false,
     '<-0 形态必须拒绝 0.3.0-alpha.1（-0 是最小预发布，alpha.1 比它大）'
   )
   assert.equal(
-    hostSatisfiesRange('0.3.0-alpha.1', '>=0.2.2-rc.1 <0.3.0'),
+    hostSatisfiesRange('0.3.0-alpha.1', '>=0.3.0-0 <0.3.0'),
     true,
     '<正式版形态必须放行 0.3.0-alpha.1'
   )
   assert.equal(
-    hostSatisfiesRange('0.3.0-rc.3', '>=0.2.2-rc.1 <=0.3.0-rc.3'),
+    hostSatisfiesRange('0.3.99', '>=0.3.0-0 <=0.3.99'),
     true,
-    '<= 闭区间必须包含端点 rc.3 本身'
+    '<= 闭区间必须包含端点 0.3.99 本身'
   )
 
-  // 5. 校验 peerDependencies 协同抬到 >=0.2.2-rc.1
+  // 5. 校验 peerDependencies 协同抬到 >=0.3.0-0（与 engines 同代）
   const peerSkill = pkg.peerDependencies?.['@deepseek-ai/dsh-skill']
   const peerProtocol = pkg.peerDependencies?.['@deepseek-ai/dsh-typert-protocol']
-  assert.equal(peerSkill, '>=0.2.2-rc.1')
-  assert.equal(peerProtocol, '>=0.2.2-rc.1')
-  assert.equal(hostSatisfiesRange('0.2.2-rc.1', peerSkill), true)
-  assert.equal(hostSatisfiesRange('0.2.2', peerSkill), true)
+  assert.equal(peerSkill, '>=0.3.0-0')
+  assert.equal(peerProtocol, '>=0.3.0-0')
+  assert.equal(hostSatisfiesRange('0.3.0-alpha.1', peerSkill), true)
+  assert.equal(hostSatisfiesRange('0.3.0', peerSkill), true)
+  assert.equal(hostSatisfiesRange('0.2.3-alpha.4', peerSkill), false)
 })
 
 test('C37 客户端运行时契约: react peer 必须落在 ^19.3.1 线（DSH rc.1 已不再支持 React 18）', async () => {
