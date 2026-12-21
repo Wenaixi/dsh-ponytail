@@ -91,6 +91,60 @@ for (const dir of skillDirs) {
   }
 }
 
+// 技能正文改写清单（#16）：正文以上游英文原文为基准，本地改写逐条登记在
+// docs/upstream-rewrites.md 的 JSON 清单里。上游同步若把某处改写覆盖回原文，
+// 断言片段消失、门禁变红；有意撤销改写时必须同步更新清单并写 CHANGELOG。
+{
+  const rewriteDocPath = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'upstream-rewrites.md')
+  const rewriteDoc = await readFile(rewriteDocPath, 'utf8').catch(() => '')
+  const jsonBlock = rewriteDoc.match(/```json\n([\s\S]*?)```/)
+  let rewrites = null
+  if (!jsonBlock) {
+    console.error('[verify] FAIL: docs/upstream-rewrites.md 缺失或没有 ```json 改写清单')
+    ok = false
+  } else {
+    try {
+      rewrites = JSON.parse(jsonBlock[1])
+    } catch (err) {
+      console.error('[verify] FAIL: 改写清单不是合法 JSON：' + (err instanceof Error ? err.message : String(err)))
+      ok = false
+    }
+  }
+  if (Array.isArray(rewrites)) {
+    let rewritesOk = true
+    if (rewrites.length === 0) {
+      console.error('[verify] FAIL: 改写清单为空（至少登记 ponytail-debt 与 ponytail-gain 的已知改写）')
+      rewritesOk = false
+    }
+    for (const entry of rewrites) {
+      const id = entry?.skill
+      const needle = entry?.assert
+      if (typeof id !== 'string' || typeof needle !== 'string' || needle.length === 0) {
+        console.error('[verify] FAIL: 改写清单条目缺少 skill / assert：' + JSON.stringify(entry))
+        rewritesOk = false
+        continue
+      }
+      if (!skillDirs.includes(id)) {
+        console.error(`[verify] FAIL: 改写清单指向不存在的技能 ${id}`)
+        rewritesOk = false
+        continue
+      }
+      const body = await readFile(join(skillDir, id, 'SKILL.md'), 'utf8')
+      if (!body.includes(needle)) {
+        console.error(`[verify] FAIL: ${id} 的已登记本地改写片段消失：${needle}（上游同步可能覆盖了本地修复；有意撤销请同步更新 docs/upstream-rewrites.md）`)
+        rewritesOk = false
+      }
+    }
+    if (rewritesOk) console.log(`[verify] ✓ 上游改写清单 ${rewrites.length} 条全部仍在技能正文中`)
+    ok = rewritesOk && ok
+  } else if (rewrites !== null) {
+    // 清单被写成对象（如 {"rewrites": [...]}）时，上面的数组分支整段跳过，
+    // 改写保护会无声消失。缺块与 JSON 解析失败已各自报错，这里只兜「解析成功但不是数组」。
+    console.error('[verify] FAIL: docs/upstream-rewrites.md 的改写清单必须是数组')
+    ok = false
+  }
+}
+
 console.log(`\n[verify] expected 6 skills, found ${skillDirs.length} -> ${skillDirs.length === 6 ? 'PASS' : 'FAIL'}`)
 if (skillDirs.length !== 6) ok = false
 
@@ -122,6 +176,20 @@ for (const rel of checks) {
   try { await stat(p); console.log(`[verify] ✓ ${rel}`) } catch { console.error(`[verify] MISSING ${rel}`); ok = false }
 }
 
+// lib/client.* 只允许 client.js：客户端产物唯一来源是 scripts/build-client.mjs，不走 tsc。
+// 历史上 tsc 生成的 client.d.ts 与 source map 是孤儿文件，却会被 files:["lib/"] 带进发布包；
+// exports 的 "./client" 又没有 types 条件，TypeScript 可能命中这份空声明。
+{
+  const libDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'lib')
+  const stray = (await readdir(libDir)).filter((name) => name.startsWith('client.') && name !== 'client.js')
+  if (stray.length > 0) {
+    console.error('[verify] FAIL: lib/ 残留非构建源生成的 client 产物：' + stray.join(', '))
+    ok = false
+  } else {
+    console.log('[verify] ✓ lib/client.* 只有 client.js')
+  }
+}
+
 // 不应注册任何 tool 的静态检查：src/ 全部 .ts 中不应出现 ctx.tools.register 或 defineTool
 // （扫描整个 src/ 而非单文件，保证新增模块（如 ponytail-state.ts）也在覆盖内）
 const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src')
@@ -140,13 +208,15 @@ else console.log('[verify] ✓ no tool registration')
 // 那些会让同一个面板在设置窗口、侧边栏、插件页重复出现，属用户明确拒绝的 UI 污染。
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const clientSrc = await readFile(join(rootDir, 'scripts', 'build-client.mjs'), 'utf8')
-const slotCalls = [...clientSrc.matchAll(/ctx\.slots\.inject\("([^"]+)"/g)].map((m) => m[1])
+const stripComments = (code) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+const clientCode = stripComments(clientSrc)
+const slotCalls = [...clientCode.matchAll(/ctx\.slots\.inject\(\s*(['"`])([^'"`]+)\1/g)].map((m) => m[2])
 const allowed = ['plugins.bundle.config']
 const extra = slotCalls.filter((s) => !allowed.includes(s))
-// 插槽 key 必须等于发布包名。双包名同源发布后包名不再是字面量，
-// 判据改为「要么是未插值的字面量包名，要么是构建期注入的 PACKAGE_NAME」，
+// 插槽 key 必须等于发布包名（当前仓库只维护 scoped 包名，构建期从 package.json 注入），
+// 判据为「要么是未插值的字面量包名，要么是构建期注入的 PACKAGE_NAME」，
 // 并额外确认脚本确实从 package.json 读取 name，防止出现自造常量。
-const keyByLiteral = clientSrc.includes('key: "@wenaixi/dsh-ponytail"')
+const keyByLiteral = /key:\s*["']@wenaixi\/dsh-ponytail["']/.test(clientSrc)
 const keyByInterpolation = clientSrc.includes('key: "${PACKAGE_NAME}"') && /package\.json/.test(clientSrc)
 if (extra.length > 0) {
   console.error('[verify] FAIL: 出现多余 UI 落点 ' + extra.join(', ') + '（会让面板在多个位置重复出现）')
@@ -159,30 +229,62 @@ if (extra.length > 0) {
 }
 // 客户端 i18n 接入反向断言：面板文案必须经 ctx.locale 双语字典（C6），
 // 产物构建脚本不得回退到硬编码中文文案（t( 调用之外无中文字符串字面量，字典 JSON 除外）。
-const buildScript = await readFile(join(rootDir, 'scripts', 'build-client.mjs'), 'utf8')
-if (!buildScript.includes('ctx.locale.register(NS') || !/exports\.inject = \[[^\]]*"configForms"/.test(buildScript)) {
-  console.error('[verify] FAIL: 客户端必须接入 ctx.locale（register + bind）并注入 configForms')
-  ok = false
+const clientArtifact2 = await readFile(join(rootDir, 'lib', 'client.js'), 'utf8')
+const artifactCode = stripComments(clientArtifact2)
+const requiredInject = ['slots', 'locale', 'configForms', 'remote']
+const parseInject = (code) => {
+  const m = code.match(/exports\.inject\s*=\s*\[([^\]]*)\]/)
+  return m ? [...m[1].matchAll(/["']([^"']+)["']/g)].map((item) => item[1]) : []
 }
-if (!buildScript.includes('t("level." + source.level)')) {
+const injectProblems = []
+for (const [label, code] of [['scripts/build-client.mjs', clientCode], ['lib/client.js', artifactCode]]) {
+  if (!code.includes('ctx.locale.register(NS')) injectProblems.push(label + ' 缺 ctx.locale.register')
+  const declared = parseInject(code)
+  for (const svc of requiredInject) {
+    if (!declared.includes(svc)) injectProblems.push(`${label} exports.inject 缺 ${svc}`)
+  }
+}
+if (injectProblems.length > 0) {
+  console.error('[verify] FAIL: 客户端必须接入 ctx.locale（register + bind）并完整注入：' + injectProblems.join('；'))
+  ok = false
+} else {
+  console.log('[verify] ✓ client exports.inject 覆盖 slots/locale/configForms/remote')
+}
+if (!clientCode.includes('t("level." + source.level)')) {
   console.error('[verify] FAIL: 诊断链 label 必须经字典按 level 覆盖（英文界面不可显示中文 label）')
   ok = false
 }
 console.log('[verify] ✓ client i18n via ctx.locale (bilingual panel)')
 
-// locale 键集反向断言（评审 Important #3 加固）：t() 的 fallback 会让缺失键静默显示 key 名，
-// 只断言「构建脚本含 t(...) 表达式」可能恒真。改为扫描产物里所有 t("...") 调用键，
-// 逐一断言 zh/en 两册字典均含该键；并扫描字典 JSON 键，断言产物内嵌字典与 locale/*.json 一致。
-const clientArtifact2 = await readFile(join(rootDir, 'lib', 'client.js'), 'utf8')
-// 只收集纯字面量 t("xxx.yyy")（排除 t("level." + source.level) 这类动态拼接与插槽 key）。
-// 大小写都要纳入：旧正则 [a-z]+ 把 mode.lockedHint / toast.modeChanged / skills.enabledToast
-// 这类含大写的键全漏在检查之外，缺键时界面会静默显示 key 名本身。
-const tKeys = [...clientArtifact2.matchAll(/t\(\"([A-Za-z]+\.[A-Za-z]+)\"\)/g)].map((m) => m[1])
-const localeFiles = ['locale/zh.json', 'locale/en.json']
+// locale 键集正向契约（独立于当前字典）：必需键来自去注释客户端源码里的真实消费字面量，
+// 加上消费者明确枚举的动态键；若 zh/en 同时删除仍有消费者的键（如 mode.ultra / chain.hit /
+// confirm.resetLocked），requiredKeys 不会跟着缩小，missingT 必然报出。meta 归 docs-verify。
 const zhDict = JSON.parse(await readFile(join(rootDir, 'locale', 'zh.json'), 'utf8'))
 const enDict = JSON.parse(await readFile(join(rootDir, 'locale', 'en.json'), 'utf8'))
 const resolveKey = (dict, key) => dict[key]
-const missingT = tKeys.filter((k) => typeof resolveKey(zhDict, k) !== 'string' || typeof resolveKey(enDict, k) !== 'string')
+const LOCALE_KEY_NAMESPACES = [
+  'button', 'chain', 'confirm', 'error', 'lang', 'level', 'location',
+  'mode', 'panel', 'priority', 'problem', 'skills', 'state', 'toast',
+]
+const consumedKeyLiterals = new Set(
+  [...clientCode.matchAll(/["']([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9_]+)+)["']/g)]
+    .map((m) => m[1])
+    .filter((key) => LOCALE_KEY_NAMESPACES.some((ns) => key.startsWith(ns + '.'))),
+)
+const DYNAMIC_LOCALE_KEYS = {
+  problem: ['env', 'patch'],
+  level: ['env', 'patch', 'fallback'],
+  location: ['env', 'patch', 'fallback'],
+}
+const dynamicConsumedKeys = new Set()
+for (const [ns, suffixes] of Object.entries(DYNAMIC_LOCALE_KEYS)) {
+  if (!clientCode.includes(`"${ns}." +`)) continue
+  for (const suffix of suffixes) dynamicConsumedKeys.add(`${ns}.${suffix}`)
+}
+const requiredKeys = [...new Set([...consumedKeyLiterals, ...dynamicConsumedKeys])].sort()
+const messageKeys = Object.keys(zhDict).filter((k) => k !== 'meta')
+const missingT = requiredKeys.filter((k) => typeof resolveKey(zhDict, k) !== 'string' || typeof resolveKey(enDict, k) !== 'string')
+const orphanKeys = messageKeys.filter((k) => !requiredKeys.includes(k))
 const zhKeys = Object.keys(zhDict).sort()
 const enKeys = Object.keys(enDict).sort()
 if (JSON.stringify(zhKeys) !== JSON.stringify(enKeys)) {
@@ -192,8 +294,24 @@ if (JSON.stringify(zhKeys) !== JSON.stringify(enKeys)) {
 if (missingT.length > 0) {
   console.error('[verify] FAIL: t() 引用但 locale 字典缺失的键: ' + missingT.join(', '))
   ok = false
+} else if (orphanKeys.length > 0) {
+  console.error('[verify] FAIL: locale 存在无消费者消息键（死键只删不补）: ' + orphanKeys.join(', '))
+  ok = false
 } else {
-  console.log('[verify] ✓ 产物 t() 键 ' + tKeys.length + ' 个全部在 zh/en 字典中')
+  console.log(`[verify] ✓ locale 消息键 ${requiredKeys.length} 个（源码消费字面量 ${consumedKeyLiterals.size} + 动态展开 ${dynamicConsumedKeys.size}）全部在 zh/en 字典中`)
+}
+
+// 优先级链 location 本地化反向断言：宿主下发的 fallback location 是中文「代码常量」，
+// 直接拼接 source.location 会让英文界面出现同一面板里唯一未翻译的宿主文案。
+{
+  const localizedByLevel = /"location\." \+ source\.level/.test(clientArtifact2)
+  const noRawConcat = !/source\.location\s*\+/.test(clientArtifact2)
+  if (!localizedByLevel || !noRawConcat) {
+    console.error('[verify] FAIL: 优先级链 location 必须按 level 查本地字典，不得直接拼接 source.location')
+    ok = false
+  } else {
+    console.log('[verify] ✓ priority chain location localized by level')
+  }
 }
 
 
@@ -235,8 +353,9 @@ if (clientArtifact.includes('import.meta') || clientArtifact.includes('process.'
 // 技能描述单一真源反向断言：描述只能来自 skills/descriptions.{lang}.json，
 // 出现「懒人模式本体」等硬编码短摘要即失败（防漂移回潮）。
 // 客户端构建脚本不得出现硬编码技能描述（描述经 remote 快照下发，按配置语言取）。
-const clientBuildSrc = await readFile(join(rootDir, 'scripts', 'build-client.mjs'), 'utf8')
-const clientDrift = clientBuildSrc.match(/懒人模式本体|过度设计评审|全仓过度设计审计|债务台账收割|收益看板：展示[^，。]*|速查卡：模式/)
+// 接线门禁必须对「去注释后的代码」断言：旧正则只能命中文档注释，
+// 真实接线（ctx.configForms.get("ponytail") / ctx.get("remote." + ns)）回归时门禁仍会 PASS。
+const clientDrift = clientCode.match(/懒人模式本体|过度设计评审|全仓过度设计审计|债务台账收割|收益看板：展示[^，。]*|速查卡：模式/)
 if (clientDrift) {
   console.error(`[verify] FAIL: build-client.mjs 出现硬编码技能描述（必须由 remote 快照下发）：${clientDrift[0]}`)
   ok = false
@@ -247,33 +366,33 @@ console.log('[verify] ✓ skill description single-source (skills/descriptions.{
 // @deepseek-ai/dsh-settings@0.2.0-rc.2 没有 register 方法（全文件 0 次 register）——命名空间由
 // 「唯一 profile 条目 + 含 volatile 字段的 Config」自动产生（dsh-settings/lib/index.js:413-464，
 // volatileForm(schema) === undefined 即跳过该条目）。因此这里断言的是让命名空间出现的三个前提。
-const hostSrc = await readFile(join(rootDir, 'src', 'ponytail.ts'), 'utf8')
-const settingsSrc = await readFile(join(rootDir, 'src', 'ponytail-settings.ts'), 'utf8')
+const hostSrc = stripComments(await readFile(join(rootDir, 'src', 'ponytail.ts'), 'utf8'))
+const settingsSrc = stripComments(await readFile(join(rootDir, 'src', 'ponytail-settings.ts'), 'utf8'))
 const ponytailPatch = await readFile(resolve(rootDir, 'cordis.patch.yml'), 'utf8')
-const remoteSrc = await readFile(join(rootDir, 'src', 'ponytail-remote.ts'), 'utf8')
+const remoteSrc = stripComments(await readFile(join(rootDir, 'src', 'ponytail-remote.ts'), 'utf8'))
 const officialConfigChecks = [
-  ['Config 含 volatile 的 defaultMode', /defaultMode: Schema\.union\(\[[^\]]*\]\)\.volatile\(\)/.test(hostSrc)],
-  ['Config 含 volatile 的 disabledSkills', /disabledSkills: Schema\.array\(Schema\.string\(\)\)\.volatile\(\)/.test(hostSrc)],
-  ['defaultMode 仍无 Schema 默认值（否则补丁的缺省与显式写入不可区分，诊断面板失去判别力）', !/defaultMode: Schema\.union\(\[[^\]]*\]\)\.default\(/.test(hostSrc)],
+  ['Config 含 volatile 的 defaultMode（纯类型节点，单个非法手写值不得掀翻整插件）', /defaultMode: Schema\.any\(\)\.volatile\(\)/.test(hostSrc)],
+  ['Config 含 volatile 的 disabledSkills（同上，读侧过滤字符串）', /disabledSkills: Schema\.any\(\)\.volatile\(\)/.test(hostSrc)],
+  ['defaultMode 仍无 Schema 默认值（否则补丁的缺省与显式写入不可区分，诊断面板失去判别力）', !/defaultMode:\s*Schema[^\n]*\.default\(/.test(hostSrc)],
   ['cordis.patch.yml 保持纯 insert 形态（官方 bundle 惯例；重启后 overlay 行被 Include 激活、config-editor 认，无需 profile 顶层条目）', /- insert:\s*\n(?:\s+- id: ponytail\b)/.test(ponytailPatch) && !/^- id: ponytail\b/m.test(ponytailPatch)],
-  ['配置通道经 settings.mutate 写入（官方路径）', /mutate\(namespace, ops, revision\)/.test(settingsSrc)],
+  ['配置通道经 settings.mutate 写入（官方路径；重叠写不携带过期 revision）', /const fence = pendingWrites === 0 \? revision : undefined/.test(settingsSrc) && /mutate\(namespace, ops, fence\)/.test(settingsSrc)],
   ['patchMode 实时读取 volatile 引用（非启动快照）', /readVolatile\(resolved\.defaultMode\)/.test(hostSrc)],
   ['删除不存在的 settings.register 调用', !/settings\.register\(|service\.register\('ponytail'/.test(hostSrc)],
   ['远程服务命名空间为 ponytail（客户端挂成 ctx.remote.ponytail）', /super\(ctx, 'ponytailRemote', \{ namespace: 'ponytail' \}\)/.test(remoteSrc)],
-  ['远程通道只暴露只读端点 snapshot', /@Remote\('snapshot'\)/.test(remoteSrc)],
-  ['远程通道不含写端点（写操作归 settings）', !/@Remote\('(set|write|update|reset|toggle)'\)/.test(remoteSrc)],
-  ['技能描述语言为无默认值的 volatile 字段（未配置与显式 zh 可区分，跟随宿主）', /skillDescriptionLang: Schema\.union\(\['zh', 'en'\]\)\.volatile\(\)/.test(hostSrc) && !/skillDescriptionLang: Schema\.union\(\['zh', 'en'\]\)\.default\(/.test(hostSrc)],
-  ['技能元数据随远程通道提供（readSkillMeta 按语言下发）', /export function readSkillMeta\(lang\?: SkillLang\)/.test(remoteSrc)],
+  ['远程通道只暴露只读端点 snapshot', /@Remote\(\s*['"]snapshot['"]\s*\)/.test(remoteSrc)],
+  ['远程通道不含写端点（写操作归 settings）', !/@Remote\(\s*['"](set|write|update|reset|toggle)['"]\s*\)/.test(remoteSrc)],
+  ['技能描述语言为无默认值的 volatile 字段（未配置与显式 zh 可区分，跟随宿主；读侧 resolveSkillLang 归一）', /skillDescriptionLang: Schema\.any\(\)\.volatile\(\)/.test(hostSrc) && !/skillDescriptionLang:\s*Schema[^\n]*\.default\(/.test(hostSrc)],
+  ['技能元数据随远程通道提供（readSkillMeta 按语言下发）', /export function readSkillMeta\(\s*lang\?: SkillLang[,)]/.test(remoteSrc)],
   ['远程快照携带技能描述语言与 6 项元数据', /skills: readSkillMeta\(skillLang\)/.test(hostSrc)],
   ['描述语言变更触发技能目录失效（否则模型侧读旧语言）', /touched\.has\('skillDescriptionLang'\)/.test(hostSrc)],
   ['src/ponytail-http.ts 已删除（不再有自制端点）', !existsSync(join(rootDir, 'src', 'ponytail-http.ts'))],
   ['宿主不再注入 webServer', !/webServer/.test(hostSrc)],
   ['宿主不注册 HTTP 路由', !/api\/plugins\/ponytail/.test(hostSrc)],
-  ['客户端经 configForms.get 读取官方配置', /ctx\.configForms\.get\('ponytail'\)/.test(clientBuildSrc)],
-  ['客户端经 whileServed 跟随命名空间', /configForms\.whileServed\(\s*\[\s*['"]ponytail['"]/.test(clientBuildSrc)],
-  ['客户端注入 configForms 服务', /"configForms"/.test(clientBuildSrc)],
-  ['客户端经 remote 读取只读推导值', /ctx\.remote\.ponytail/.test(clientBuildSrc)],
-  ['客户端不再请求自制 HTTP 端点', !/\/api\/plugins\/ponytail/.test(clientBuildSrc)],
+  ['客户端经 configForms.get 读取官方配置', /ctx\.configForms\.get\(["']ponytail["']\)/.test(clientCode)],
+  ['客户端经 whileServed 跟随命名空间', /configForms\.whileServed\(\s*\[\s*['"]ponytail['"]/.test(clientCode)],
+  ['客户端注入 configForms 服务', /exports\.inject\s*=\s*\[[^\]]*["']configForms["']/.test(clientCode)],
+  ['客户端经 remote 读取只读推导值', /ctx\.get\(["']remote\./.test(clientCode)],
+  ['客户端不再请求自制 HTTP 端点', !/\/api\/plugins\/ponytail/.test(clientCode)],
 ]
 const failedOfficial = officialConfigChecks.filter(([, pass]) => !pass).map(([name]) => name)
 if (failedOfficial.length > 0) {
@@ -285,8 +404,9 @@ if (failedOfficial.length > 0) {
 
 // 检查 engines.dsh 与 dsh 相关 peerDependencies 同代（判据见 verify-engine.mjs）
 const pkgData = JSON.parse(await readFile(resolve(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8'))
-const peerRanges = Object.values(pkgData.peerDependencies ?? {}).map((v) => String(v))
-const engineCheck = checkEngineRange(pkgData.engines?.dsh, peerRanges)
+// 带上包名：判定只看 dsh 系 peer，react/cordis/schemastery 的 ^ / ~ 范围不参与
+const peerEntries = Object.entries(pkgData.peerDependencies ?? {}).map(([name, range]) => ({ name, range: String(range) }))
+const engineCheck = checkEngineRange(pkgData.engines?.dsh, peerEntries)
 if (!engineCheck.ok) {
   console.error('[verify] FAIL: ' + engineCheck.message)
   ok = false
@@ -294,10 +414,18 @@ if (!engineCheck.ok) {
   console.log('[verify] ✓ ' + engineCheck.message)
 }
 
-// 检查 cordis.patch.yml 引用包名而非绝对路径
+// 检查 cordis.patch.yml 用 YAML 解析后的条目名等于 package.json.name
 const patch = await readFile(resolve(dirname(fileURLToPath(import.meta.url)), '..', 'cordis.patch.yml'), 'utf8')
-if (patch.includes('dsh-ponytail') && !patch.includes('/absolute')) console.log('[verify] ✓ cordis.patch.yml uses package name')
-else { console.error('[verify] cordis.patch.yml not referencing dsh-ponytail by package name'); ok = false }
+const patchDoc = parse(patch)
+const patchEntries = Array.isArray(patchDoc)
+  ? patchDoc.flatMap((item) => (Array.isArray(item?.insert) ? item.insert : []))
+  : []
+const patchEntry = patchEntries.find((entry) => entry?.id === 'ponytail')
+if (patchEntry?.name === pkgData.name) console.log('[verify] ✓ cordis.patch.yml uses package name')
+else {
+  console.error(`[verify] FAIL: cordis.patch.yml 的 ponytail name=${String(patchEntry?.name)}，应等于 package.json.name=${pkgData.name}`)
+  ok = false
+}
 
 // 跨平台路径门禁（见 docs/adr/0005）：
 // 存储路径必须由 DSH 数据根解析得出，不得出现平台判断或平台特定路径字面量。

@@ -1,5 +1,5 @@
 /**
- * dsh-ponytail — 面向 DSH 的 Ponytail 适配实现（上游参考版本独立记录于 README）
+ * dsh-ponytail — 面向 DSH 的 Ponytail 适配实现（上游参考版本记录于 CLAUDE.md 的「项目与版本」段）
  *
  * 能力全集：
  * - always-on 梯子注入（systemPrompt section，随 mode 动态裁剪）
@@ -27,6 +27,7 @@ import {
 import {
   createFileSink,
   createSettingsSink,
+  type ConfigWriteOp,
   type PonytailConfigSink,
 } from './ponytail-settings.js'
 import { resolvePriority } from './ponytail-priority.js'
@@ -42,11 +43,15 @@ import { PonytailRemote } from './ponytail-remote.js'
 
 export type Config = PonytailConfig
 
-// Config 的类型标注交给 schemastery 推断：PonytailConfig 里两个可持久化字段已是
+// Config 的类型标注交给 schemastery 推断：PonytailConfig 里可持久化字段已是
 // VolatileRef 形状，手动标注反而会让 TS 在 meta.default 上做无意义的交叉比对。
 export const Config = Schema.object({
-  providerName: Schema.string().default('ponytail'),
-  skillDir: Schema.string(),
+  // 这两个字段同样用纯类型节点（第35轮 #14）：它们不是官方表单字段，只来自手写
+  // profile 补丁。强类型 Schema 下一个脏值（null / 数字）就会在 cordis 启动期抛
+  // ValidationError，整个插件 fiber 变 FAILED、apply 不执行，提示词注入、技能与
+  // 面板全部消失。非法值的归一由 apply 组装 resolved 时完成（并对类型不对的值告警）。
+  providerName: Schema.any().default('ponytail'),
+  skillDir: Schema.any(),
   // 注意：不给 defaultMode 设 Schema 默认值——Cordis 校验会把缺省 fill 成显式配置，
   // 从而让补丁的缺省与显式写入不可区分（诊断面板会失去判别力）；缺省时由 apply 走
   // resolvePriority()（env > patch > full，见 ponytail-priority.ts）
@@ -54,16 +59,25 @@ export const Config = Schema.object({
   // volatile 声明的含义是「改了不必重挂载」：宿主 loader 收到新值后就地提交到本进程的引用
   // 并派发 loader/volatile-update（cordis-plugin-loader/lib/index.js:393-425），
   // 写入经 settings 落到 profile 补丁，重启后由 Cordis 解析回同一组 volatile 引用。
-  // union 自身可以 volatile：schemastery 只禁止「volatile 字段嵌在 union 分支 / 数组元素 / dict 内」
-  // （schemastery/lib/index.mjs:241-252），顶层固定对象路径上的 union 是允许的。
-  defaultMode: Schema.union(['off', 'lite', 'full', 'ultra']).volatile(),
+  //
+  // 三个字段刻意用纯类型节点 Schema.any() 而不是强校验 union / 数组
+  // （dsh-plugin-dev references/config.md §10.3 铁律二）：profile 补丁是手写 YAML，
+  // 只要其中出现一个非法值，强校验就会在 cordis 启动期抛 ValidationError，
+  // 整个插件的 fiber 变成 FAILED、apply 根本不执行——单个坏值掀翻全部能力，
+  // 与「容灾自愈」的产品承诺相反。any() 让非法值原样进来，由读侧纯函数
+  // （normalizeMode / resolveSkillLang / 字符串数组过滤）归一，诊断链仍能
+  // 如实展示「值无效，已忽略」。这里绝不能改回 Schema.transform：
+  // 跨端序列化会丢掉函数闭包，客户端配置表单直接假死（同文件 §10.2）。
+  //
+  // 同样刻意不给任何字段设 Schema 默认值：默认值会把「未配置」填成显式配置，
+  // 诊断链就分不清补丁是否说过话。
+  defaultMode: Schema.any().volatile(),
   // 技能禁用列表由官方配置表单承载，获得 revision 冲突保护与跨页面同步。
-  disabledSkills: Schema.array(Schema.string()).volatile(),
+  disabledSkills: Schema.any().volatile(),
   // 技能描述下发给模型目录与面板的语言。三态：显式 zh / 显式 en / 未配置。
-  // 不给 Schema 默认值：默认值会让「未配置」与「显式选了 zh」不可区分，
-  // 而两者语义不同——未配置时跟随宿主语言 locale.preference（见 resolveSkillLang），
-  // 显式 zh 则锁定。字段仍 volatile：面板改完由 loader 就地提交，不必重启。
-  skillDescriptionLang: Schema.union(['zh', 'en']).volatile(),
+  // 未配置时跟随宿主语言 locale.preference（见 resolveSkillLang），显式 zh 则锁定。
+  // 字段仍 volatile：面板改完由 loader 就地提交，不必重启。
+  skillDescriptionLang: Schema.any().volatile(),
 })
 
 // ---------------------------------------------------------------------------
@@ -122,28 +136,14 @@ function readService(ctx: Context, name: string): unknown {
 }
 
 /**
- * 建立可持久化配置的读写通道。
+ * 被拒写入是否需要重定跟随型会话的注入基线（ADR-0012）。
  *
- * 有 settings 服务时走官方路径：写入落到 profile 补丁（profiles/<name>/cordis.patch.yml），
- * 由宿主的 configForms 承载表单与 revision 冲突保护。
- * 没有时（headless / CLI —— dsh-base 的 settings 行在无 profileContext 时禁用）
- * 回退 config.json 文件通道，那些组合仍然可以改配置。
+ * 只有 unset（恢复默认）才允许重定基线：补丁层被撤回不是会话内切档，
+ * 跟随型会话的注入基线必须回落到链上有效档（S2-3）。set 被拒只是这一次
+ * 写入没落地，会话基线仍应锁定原值，否则一次失败的写入就会击穿前缀缓存。
  */
-function createSinkFor(
-  ctx: Context,
-  profileDir: string | undefined,
-  onWriteRejected?: () => void,
-): PonytailConfigSink {
-  try {
-    const settings = readService(ctx, 'settings')
-    return createSettingsSink(
-      { settings: settings as Parameters<typeof createSettingsSink>[0]['settings'] },
-      'ponytail',
-      { logger: { warn: (msg: string) => ctx.logger.warn(msg) }, onWriteRejected },
-    )
-  } catch {
-    return createFileSink(profileDir)
-  }
+export function rebaseBaselineOnWriteReject(ops: readonly ConfigWriteOp[]): boolean {
+  return ops.some((op) => op.path[0] === 'defaultMode' && op.op === 'unset')
 }
 
 // ---------------------------------------------------------------------------
@@ -154,9 +154,22 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
   let providerInstance: PonytailProvider | null = null
   
   const rawConfig = config as Record<string, unknown>
+  // Schema 是宽松的 any()（见 Config 注释）：手写补丁里的脏值必须在这里归一，
+  // 不能让它流进 path.resolve / provider 构造。providerName 只接受非空字符串；
+  // skillDir 只接受字符串（空串由 resolveDefaultSkillDir 自己回退包内目录）。
+  // 「存在但类型不对」要留下告警：静默丢弃会让用户以为补丁生效了。
+  const rawProviderName = rawConfig['providerName']
+  const rawSkillDir = rawConfig['skillDir']
+  if (rawProviderName !== undefined && (typeof rawProviderName !== 'string' || rawProviderName.trim().length === 0)) {
+    ctx.logger.warn(`[ponytail] providerName 配置值无效（需要非空字符串），已回退默认值：${String(rawProviderName)}`)
+  }
+  if (rawSkillDir !== undefined && typeof rawSkillDir !== 'string') {
+    ctx.logger.warn(`[ponytail] skillDir 配置值无效（需要字符串），已回退包内 skills 目录：${String(rawSkillDir)}`)
+  }
   const resolved: Config = {
-    providerName: (rawConfig['providerName'] as string | undefined) ?? 'ponytail',
-    ...(rawConfig['skillDir'] !== undefined ? { skillDir: rawConfig['skillDir'] as string } : {}),
+    providerName:
+      typeof rawProviderName === 'string' && rawProviderName.trim().length > 0 ? rawProviderName : 'ponytail',
+    ...(typeof rawSkillDir === 'string' ? { skillDir: rawSkillDir } : {}),
     // 两个 volatile 字段原样透传：真实运行时它们是引用，读侧经 readVolatile 取值；
     // 测试与 mock 宿主可能传裸值，readVolatile 两种都认。
     ...(rawConfig['defaultMode'] !== undefined
@@ -202,7 +215,10 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
       return undefined
     }
     try {
-      const described = svc.describe()
+      // 只读 locale 一个字段，却会拿到全体命名空间的投影：必须显式请求脱敏
+      // （第35轮 #17）。宿主 describe() 默认返回原值，其它插件的密钥明文会因此
+      // 被物化进本进程内存。redactSecrets 只影响 secret role 的字段，不影响本插件读的值。
+      const described = svc.describe({ redactSecrets: true })
       const rows = Array.isArray(described) ? described : (described as { namespaces?: unknown } | undefined)?.namespaces
       if (!Array.isArray(rows)) {
         ctx.logger.debug('[ponytail] 宿主语言读取：describe 返回非数组，回退 zh')
@@ -221,12 +237,15 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
     }
   }
   // 技能描述语言的有效值：显式 zh/en 原样；未配置（auto）→ 跟随宿主 locale.preference，
-  // 仅 en 触发对齐，其余一律 zh（中文兜底，与旧默认一致）。每次求值现读不缓存：
+  // 按主语言子标签对齐（LocaleId 是开放 BCP 47 字符串：en-US / en-GB 都算英文），
+  // 其余一律 zh（中文兜底，与旧默认一致）。每次求值现读不缓存：
   // 宿主语言切换后（settings 文档变更 → app-boot/config-reload → invalidate）自然读到新值。
   const effectiveSkillLang = (): 'zh' | 'en' => {
     const setting = resolveSkillLang(readVolatile(resolved.skillDescriptionLang))
     if (setting !== 'auto') return setting
-    return hostLocalePreference() === 'en' ? 'en' : 'zh'
+    const pref = hostLocalePreference()
+    const primary = typeof pref === 'string' ? pref.trim().toLowerCase().split('-')[0] : ''
+    return primary === 'en' ? 'en' : 'zh'
   }
 
   // profile 目录来自宿主的 profileContext 服务（runProfile 在整棵插件树挂载前 provide，
@@ -243,7 +262,103 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
   const clearPatchOverride = (): void => {
     patchOverride = undefined
   }
-  const configSink = createSinkFor(ctx, profileDir, clearPatchOverride)
+  // 写入被宿主拒绝后的收敛：命令层按「发起即生效」已经把 patchOverride、current、
+  // flag 与跟随型会话的 effectiveMode 推到乐观档位；只清 patchOverride 是不够的
+  //（S2-2 / R-13）——运行态与 flag 仍停在未落盘的档位，注入文本与
+  // priority.effective 继续自相矛盾。这里按与 loader/volatile-update 相同的路径
+  // 重算真实有效档位并同步回写。回调在 apply 完成后才可能触发（构造期零写入），
+  // 因此闭包引用后声明的 state / readPatchMode 是安全的。
+  // settings sink 的存活标记（第22轮 #6）：卸载只注销监听器，无法取消已挂在
+  // mutate Promise 上的回执链。回执在卸载后若继续回调，会用旧实例的闭包重写
+  // flag 与会话状态，覆盖新实例（HMR 重挂）的状态。effect 的清理函数在 fiber
+  // 卸载时把标记置 false，sink 据此放弃外部副作用。
+  // 不复用下方 active：它在 sink 之后声明，构造期求值会有 TDZ 风险。
+  let sinkAlive = true
+  ctx.effect(() => () => {
+    sinkAlive = false
+  }, 'ponytail: settings sink lifetime')
+
+  // 稳定委托 sink：状态机与命令协调器只持有这个门面，底层随 settings 生命周期切换。
+  const fileSink = createFileSink(profileDir, { warn: (msg: string) => ctx.logger.warn(msg) })
+  let activeSink: PonytailConfigSink = fileSink
+  let activeChannel: 'settings' | 'file' = 'file'
+  let boundService: unknown
+  let activeBinding: { service: unknown; alive: boolean } | null = null
+  let stateReady = false
+
+  const syncEffectiveFromActive = (): void => {
+    if (!stateReady) return
+    const effective = resolvePriority({ envRaw, patchMode: readPatchMode() }).effective
+    state.syncGlobalModeToSessions(effective)
+  }
+  const onSettingsWriteRejected = (ops: ConfigWriteOp[]): void => {
+    clearPatchOverride()
+    const effective = resolvePriority({ envRaw, patchMode: readPatchMode() }).effective
+    // set 被拒只是写入没落地，不得重定会话基线（ADR-0012 承诺前缀恒定）：
+    // 只有 unset 才等价于「补丁层撤回」，需要让跟随型会话回落到链上有效档。
+    state.syncGlobalModeToSessions(effective, { rebaseBaseline: rebaseBaselineOnWriteReject(ops) })
+  }
+  const attachSettings = (svc: unknown): { service: unknown; alive: boolean } | null => {
+    const binding = { service: svc, alive: true }
+    try {
+      const instanceSink = createSettingsSink(
+        { settings: svc as Parameters<typeof createSettingsSink>[0]['settings'] },
+        'ponytail',
+        {
+          logger: { warn: (msg: string) => ctx.logger.warn(msg) },
+          onWriteRejected: onSettingsWriteRejected,
+          isAlive: () => sinkAlive && binding.alive,
+        },
+      )
+      activeBinding = binding
+      boundService = svc
+      activeSink = instanceSink
+      activeChannel = 'settings'
+      clearPatchOverride()
+      syncEffectiveFromActive()
+      return binding
+    } catch {
+      return null
+    }
+  }
+  const configSink: PonytailConfigSink = {
+    readDefaultMode: () => activeSink.readDefaultMode(),
+    peekDefaultMode: () => activeSink.peekDefaultMode?.(),
+    writeDefaultMode: (mode) => activeSink.writeDefaultMode(mode),
+    readDisabled: () => activeSink.readDisabled(),
+    writeDisabled: (skills) => activeSink.writeDisabled(skills),
+    reset: () => activeSink.reset(),
+  }
+  // 保留 apply 同步初始探测：settings 先到的冷启动直接选中官方通道。
+  const initialSettings = readService(ctx, 'settings')
+  if (initialSettings !== undefined && initialSettings !== null) {
+    attachSettings(initialSettings)
+  }
+
+  // 禁用名单统一读源：sink（settings 投影 / config.json）与配置引用（profile 补丁里的
+  // volatile 字段）取并集。
+  //
+  // 为什么不能只读 sink：文件回退通道（headless / CLI，无 settings 服务）下，
+  // 用户先前在 web 端写进 cordis.patch.yml 的禁用项只存在于配置引用里，
+  // 只读 sink 会让被禁用的技能照常加载，而且没有任何告警。
+  //
+  // 为什么不能写 `ref ?? sink`：schemastery 对数组 volatile 无条件造引用，
+  // 未配置时读出的是 [] 而不是 undefined（空数组也是真值），回退分支永远不命中。
+  // 取并集的代价：引用里仍残留某技能时，从文件通道重新启用它要等补丁层被清掉；
+  // 反过来的代价是禁用失效，更严重，所以选并集。
+  const readDisabledMerged = (): string[] => {
+    const merged = new Set<string>(configSink.readDisabled())
+    // Schema 是宽松的 any()（见 Config 注释）：手写补丁里 disabledSkills 可能是
+    // 字符串、数字或混合数组，只接受字符串项，其余忽略，绝不让非字符串进入
+    // Set（字符串会被逐字符展开，数字会让 isSkillEnabled 永远为真）。
+    const declared: unknown = readVolatile(resolved.disabledSkills)
+    if (Array.isArray(declared)) {
+      for (const name of declared) {
+        if (typeof name === 'string') merged.add(name)
+      }
+    }
+    return Array.from(merged)
+  }
 
   // 优先级唯一真源（ADR-0006）：apply 启动判定与 UI 诊断链共用 resolvePriority，
   // env > patch（cordis 显式声明）> full，逐级 normalizeMode 归一。
@@ -262,29 +377,64 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
   // peek 而非 readDefaultMode：后者在「用户从未配置」时就回落 full，
   // 会把 patch 级伪装成命中并压掉兜底级，诊断链失去判别力。
   const readPatchMode = (): string | undefined => {
-    if (patchOverride !== undefined) return patchOverride
-    const fromConfig = readVolatile(resolved.defaultMode)
-    if (fromConfig !== undefined) return fromConfig
-    try {
-      return configSink.peekDefaultMode?.()
-    } catch {
-      return undefined
+    const peekFile = (): string | undefined => {
+      try {
+        return configSink.peekDefaultMode?.()
+      } catch {
+        return undefined
+      }
     }
+    if (patchOverride !== undefined) {
+      // 文件通道：落盘文件才是真值。乐观值只在它与文件一致时有效；一旦文件被
+      // 外部改写（手改 config.json / 别的工具），必须让文件赢，否则乐观镜像会
+      // 永久遮蔽外部修改（与台账 R-13 同型）。
+      if (activeChannel === 'file') {
+        const fromFile = peekFile()
+        if (fromFile !== patchOverride) {
+          patchOverride = undefined
+          return fromFile
+        }
+      }
+      return patchOverride
+    }
+    // Schema 是宽松的 any()：引用里的值可能是 null（YAML 空值）、非法字符串或
+    // 其它脏类型。null / undefined 一律视为「补丁没说话」，继续走文件回退；
+    // 字符串原样返回（哪怕非法），让 resolvePriority 在诊断链里如实标注
+    // 「值无效，已忽略」，而不是静默伪装成未配置。
+    const fromConfig: unknown = readVolatile(resolved.defaultMode)
+    if (fromConfig !== undefined && fromConfig !== null) {
+      if (typeof fromConfig === 'string') return fromConfig
+      // 非字符串绝不 String() 强转：String(['lite']) === 'lite' 会让手误的
+      // YAML 数组静默变成合法档位，而客户端只接受字符串、对同一配置判为非法，
+      // 两端结论相反，也掩盖了输入错误。转成可辨识的非法文本交给诊断链标注。
+      try {
+        return JSON.stringify(fromConfig) ?? String(fromConfig)
+      } catch {
+        // 循环引用 / BigInt 等 JSON.stringify 抛错的类型：退回 String 保证不掀翻插件
+        return String(fromConfig)
+      }
+    }
+    return peekFile()
   }
-  const initialMode = resolvePriority({
-    envRaw,
-    patchMode: readPatchMode(),
-  }).effective
-
   const skillDir = resolveDefaultSkillDir(resolved.skillDir)
 
   // 等级状态唯一归属：get()/set()/syncFromFile() 三方法，闭包态随 HMR 重建
   const state = createPonytailState({
     sink: configSink,
-    storage: createDiskStorage(profileDir),
+    storage: createDiskStorage(profileDir, { warn: (msg: string) => ctx.logger.warn(msg) }),
     profileDir,
     logger: { warn: (msg: string) => ctx.logger.warn(msg) },
+    readDisabled: readDisabledMerged,
   })
+  // 启动判定必须在 state 构造之后：构造里的 readDisabled() 会触发磁盘配置自愈
+  //（readDiskConfig → salvageConfig → 原子重写）。自愈前文件通道的
+  // peekDefaultMode() 对破损 JSON 只能返回 undefined，会把可抢救的档位误判成
+  // 兜底 full；而快照里的 priority.effective 是自愈后现读的，同一快照于是
+  // currentMode=full 与 effective=lite 自相矛盾（R-14）。此处重算保证两者同源。
+  const initialMode = resolvePriority({
+    envRaw,
+    patchMode: readPatchMode(),
+  }).effective
   // 会话启动对齐（对齐上游 ponytail-activate.js SessionStart 语义）：
   // 每次会话启动都按 resolvePriority()（env > patch > full）重写 flag，
   // 因此 /ponytail <档> 只在本会话生效，跨会话持久化必须用 /ponytail default <档>。
@@ -293,11 +443,56 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
   if (state.get()) {
     ctx.logger.info(`[ponytail] 已激活 — 等级：${state.get()}（skillDir: ${skillDir}）`)
   } else {
-    ctx.logger.info('[ponytail] 已关闭 — 直到 /ponytail 再次激活前不注入')
+    ctx.logger.info('[ponytail] 已关闭 — 切档用 /ponytail full|lite|ultra|off（裸 /ponytail 只报告当前等级）')
   }
 
   if (skillDir && !isShellSafe(skillDir)) {
-    ctx.logger.warn(`[ponytail] skillDir 包含 shell 元字符，请检查路径：${skillDir}`)
+    // 诊断提示：仅白名单路径字符，不构成 shell 注入防护
+    ctx.logger.warn(`[ponytail] skillDir 含白名单之外的路径字符（诊断提示：仅白名单路径字符，不构成 shell 注入防护）：${skillDir}`)
+  }
+
+  stateReady = true
+
+  // 自带配置页面的插件必须显式声明不自动生成页面，否则宿主会在插件管理页再造一份
+  // 自动表单，配置入口出现两份。settings 服务在 headless / CLI 组合里不存在，因此放进
+  // 注入作用域：服务出现时才登记，主插件本身照常挂载（不会因缺服务而 PENDING）。
+  // effect 必须挂在注入子级 sctx 上：settings 每次重载都会重跑本回调，挂外层会让
+  // configure 层层叠加、旧服务实例被保留到插件卸载。但 owner 必须是外层 ctx.fiber：
+  // 宿主 describe() 按条目根 fiber 查 presentation 策略，注入子 fiber 永远命中不到条目。
+  // ctx.inject 在裁剪宿主 / mock 上可能缺失，缺失时只是没有自动页需要抑制。
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['settings'], (sctx) => {
+      const settings = (sctx as unknown as {
+        settings?: {
+          configure?: (presentation: { auto?: boolean }, owner: unknown) => () => void
+          mutate?: (...args: unknown[]) => unknown
+        }
+      }).settings
+      // 旧宿主 / 精简桩可能没有 presentation 策略接口：没有自动页需要抑制，平滑跳过。
+      if (typeof settings?.configure === 'function') {
+        sctx.effect(
+          () => settings.configure!({ auto: false }, ctx.fiber),
+          'ponytail: settings presentation',
+        )
+      }
+      // 只有具备写入面的真实服务才接管配置通道；精简桩也绑定生命周期清理。
+      if (settings && typeof settings.mutate === 'function') {
+        const existing = activeBinding && boundService === settings ? activeBinding : null
+        const binding = existing ?? attachSettings(settings)
+        if (binding) {
+          sctx.effect(() => () => {
+            binding.alive = false
+            if (activeBinding !== binding) return
+            activeBinding = null
+            boundService = undefined
+            activeSink = fileSink
+            activeChannel = 'file'
+            clearPatchOverride()
+            syncEffectiveFromActive()
+          }, 'ponytail: settings config channel')
+        }
+      }
+    })
   }
 
   // SkillProvider 注册：深模块构造函数接收已解析的 providerName 与 skillDir（优先级归 entry）
@@ -408,7 +603,7 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
         return {
           currentMode: state.get() ?? 'off',
           priority: resolvePriority({
-            envRaw: process.env['PONYTAIL_DEFAULT_MODE'],
+            envRaw,
             patchMode: readPatchMode(),
           }),
           skillLang,
@@ -420,25 +615,43 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
     ctx.logger.debug('[ponytail] 宿主无 ctx.plugin，远程快照通道未挂载（优先级面板将降级）')
   }
 
-  // Always-on 注入：systemPrompt section（order: 50 位于 persona 与工具之间）
+  // Always-on 注入：systemPrompt section（order: 50 位于 persona 前缀（0）与第一个工具段 TOOL_BASH（1000）之间）
   // 经高阶出口 renderPromptSection 统一处理会话基线锁定（ADR-0012）与无状态直读（ADR-0003）
   //
   // section() 返回 disposer，必须绑到 fiber 上：直接丢弃时，热重载或同进程二次
   // apply 会累积同名 ponytail 段（重复注入），卸载也无法还原 prompt 段。
-  const systemPrompt = (ctx as unknown as { systemPrompt: { section: (section: { name: string; order: number; text: string | ((context?: unknown) => string) }) => () => void } }).systemPrompt
+  const systemPrompt = (ctx as unknown as { systemPrompt: { section: (section: { name: string; order: number; text: string | ((context?: unknown) => string); interpolate?: boolean }) => () => void } }).systemPrompt
   ctx.effect(() =>
     systemPrompt.section({
       name: 'ponytail',
       order: 50,
+      // 本段拼的是磁盘上的 SKILL.md 原文（skillDir 可配置、正文来自上游），必须按字面量注入。
+      // 宿主的 renderPrompt 对未声明 interpolate:false 的段落做严格 {{...}} 插值，
+      // 未注册变量直接 throw（deepseek-harness/packages/core/system-prompt/src/index.ts
+      // 的 renderPrompt -> interpolate）：正文里出现任何 {{name}} 都会让整轮模型请求
+      // 装配失败。当前正文恰好零处 {{ 只是当下事实，不是契约。
+      interpolate: false,
       text: (context?: unknown) => renderPromptSection(skillDir, state, context),
     }),
   )
 
   // 轮次协作者深模块：完整封装指令路由、waterfall 穿透、变动对比、原地通知替换与发射标记
+  //
+  // 实例存活标记（热重载安全）：卸载只注销监听器，无法取消已进入 handlePreStep 的调用。
+  // 该调用在 await next() 之后若继续消费跃迁并写盘，会用旧闭包覆盖新实例的会话状态。
+  // 本 effect 的清理函数把标记置 false，TurnCoordinator 在穿透之后、消费之前检查它。
+  let active = true
+  ctx.effect(() => {
+    active = true
+    return () => {
+      active = false
+    }
+  })
   const coordinator = createTurnCoordinator({
     state,
     skillDir,
     logger: ctx.logger,
+    isActive: () => active,
     getDefaultMode: () =>
       resolvePriority({
         envRaw,
@@ -448,6 +661,9 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
     // set / clear 两条路径（S2-2）：写入成功才暂存乐观值；被拒或非法值走 clear，
     // 否则诊断链会永久显示一个实盘不存在的档位。
     updateDefaultMode: (mode) => {
+      // 乐观值在两个通道都暂存：settings 通道靠 loader/volatile-update 回收；
+      // 文件通道没有那个事件，由 readPatchMode 在文件真值不一致时立即丢弃它
+      // （自愈），因此不会永久遮蔽外部对 config.json 的修改（与台账 R-13 同型）。
       patchOverride = mode
     },
     clearDefaultMode: clearPatchOverride,
@@ -467,17 +683,13 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
   // 子 agent 诊断：对齐 ponytail-subagent.js 的 PONYTAIL_SUBAGENT_MATCHER。
   // 注意：本插件对子 agent 与主 agent 一视同仁，不做差异化注入；这个环境变量
   // 只用于在日志里标记「这次创建的是子 agent」，便于排查「为什么子 agent 也
-  // 拿到了完整梯子」。此前 subagentRe 编译后从未被 .test() 调用，匹配形同虚设。
-  const subagentMatcherEnv = process.env['PONYTAIL_SUBAGENT_MATCHER']
-  let subagentRe: RegExp | null = null
-  if (subagentMatcherEnv) {
-    try {
-      subagentRe = new RegExp(subagentMatcherEnv, 'i')
-    } catch {
-      subagentRe = null
-      ctx.logger.warn(`[ponytail] PONYTAIL_SUBAGENT_MATCHER 正则无效：${subagentMatcherEnv}`)
-    }
-  }
+  // 拿到了完整梯子」。取值是逗号分隔的字面量子串（不区分大小写），不是正则：
+  // 该变量可由调用目录的 .env 注入，编译成正则等于让仓库输入驱动正则引擎
+  // （如 (.*)*X 的灾难性回溯会卡死串行监听器），而它只服务一条 debug 日志。
+  const subagentMatchers = (process.env['PONYTAIL_SUBAGENT_MATCHER'] ?? '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
 
   // agent/created 双职责：子智能体日志 + 会话启动对齐（补位已下线的事件）
   // 官方 payload 签名 { agent: Agent; source: SessionStartSource; signal?: AbortSignal }（dsh-agent runtime-types 已核实），
@@ -494,9 +706,10 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
       if (sessId) {
         state.getSession(sessId) // 首次调用即完成基线快照锁定
       }
-      if (subagentRe !== null && subagentRe.test(String(payload.agent.id))) {
+      const agentId = String(payload.agent.id)
+      if (subagentMatchers.some((m) => agentId.toLowerCase().includes(m))) {
         ctx.logger.debug(
-          `[ponytail] 子智能体已创建：${String(payload.agent.id)} — ` +
+          `[ponytail] 子智能体已创建：${agentId} — ` +
             `ponytail 对子/主 agent 一视同仁，不做差异化注入`,
         )
       }

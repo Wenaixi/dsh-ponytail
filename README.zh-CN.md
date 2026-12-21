@@ -4,9 +4,9 @@
 
 [![npm](https://img.shields.io/npm/v/@wenaixi%2Fdsh-ponytail?label=npm&color=CB3837)](https://www.npmjs.com/package/@wenaixi/dsh-ponytail)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.3.99-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
-[![Node](https://img.shields.io/badge/node-%3E%3D20-5FA04E)](https://nodejs.org)
-[![pnpm](https://img.shields.io/badge/pnpm-%3E%3D11-F69220)](https://pnpm.io)
+[![DSH](https://img.shields.io/badge/DSH-0.3.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
+[![Node](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-5FA04E)](https://nodejs.org)
+[![pnpm](https://img.shields.io/badge/pnpm-%3E%3D10-F69220)](https://pnpm.io)
 
 <p align="center">
   <img src="./assets/logo.png" alt="@wenaixi/dsh-ponytail" width="128" height="128"><br/>
@@ -19,14 +19,14 @@
 
 为了对抗 LLM 的样板代码和过度设计，我们提倡删减而非添加，追求无聊而非巧妙，文件越少越好。写代码之前先问一句这需求是否真的需要存在（YAGNI），优先复用已有的函数和标准库，能一行解决就别写五十行。
 
-它还带一套**零缓存破坏架构**（ADR-0012）：会话的初始基线一旦确定就终身不变，运行中切换强度只靠在当前轮次末尾追加一条系统提醒生效，长对话里历史的 Prompt Cache / KV 缓存命中率始终保持在 100%。插件以纯净的 `dsh.bundle` 形式交付，不往你的家目录写任何垃圾文件，卸载时删得干干净净，改动通过 HMR 自动重载。
+它还带一套**零缓存破坏架构**（ADR-0012）：会话首次激活后，系统提示词基线保持不变；会话内切档通过在当轮用户消息末尾追加提醒生效，长对话中历史 Prompt Cache / KV 缓存的前缀保持逐字节一致。插件以纯净的 `dsh.bundle` 形式交付，不注册任何 HTTP 端点；状态只保存在当前 profile 目录（`profiles/<name>/ponytail/`），没有 profile 目录时才退回 `$DSH_HOME/ponytail`；卸载时相关 Cordis 副作用会随 fiber 注销。重建后的产物在下一次 profile 重组（改补丁或执行 `dsh plugin` 操作）时加载，要立即生效需开启 HMR 的源码监听或重启宿主。
 
 ## 安装
 
 需要先装 DSH 运行时（`npm i -g @deepseek-ai/dsh`），Node 和 pnpm 的最低版本见上方徽章。下面的示例用 `web` 这个 profile，换成你自己的 profile 名即可。
 
 ```bash
-# 安装（自动触发 HMR 热重载）
+# 安装
 dsh plugin --profile <profile> add @wenaixi/dsh-ponytail
 
 # 卸载
@@ -39,7 +39,8 @@ dsh --profile <profile> --dump-config | grep -A2 ponytail
 ## 用法
 
 ```
-/ponytail            切到 full（七阶梯子全开）
+/ponytail            只报告当前等级（不切档）
+/ponytail full       切到 full（七阶梯子全开）
 /ponytail lite       只做最低限度
 /ponytail ultra      先挑战需求本身
 /ponytail off        关闭注入
@@ -47,13 +48,19 @@ dsh --profile <profile> --dump-config | grep -A2 ponytail
 stop ponytail        同 off，整句匹配
 ```
 
-每次新会话启动时，强度会按 `env > Profile 补丁 > 内置兜底 full` 这条链重新确定，所以 `/ponytail <档>` 只在当前会话里有效。想让设置在重启和新会话之后依然保留，请用 `/ponytail default <档>`。
+可持久化的默认档只接受 `off`、`lite`、`full`、`ultra`。`review` 是由 `/ponytail-review` 触发的临时指针模式，不会写入默认档或会话基线。裸 `/ponytail` 只报告当前等级；`stop ponytail` 与 `/ponytail off` 关闭当前会话的注入。
+
+每次新会话启动时，强度会按 `env > Profile 补丁 > 内置兜底 full` 这条链重新确定，所以 `/ponytail <档>` 只在当前会话里有效。想让设置在重启和新会话之后依然保留，请用 `/ponytail default <档>`。`PONYTAIL_DEFAULT_MODE` 在插件 `apply` 时捕获一次，运行期修改或删除要等 profile 重载或宿主重启后才生效；profile 补丁值在 settings 服务报告变化时实时读取。
 
 ### 零缓存破坏架构
 
-在会话进行中切换强度，或者修改全局默认配置时，顶层系统提示词基线保持**逐字节完全相同，不带任何变化**。
+对已激活且主技能 `ponytail` 处于启用状态的会话，在会话进行中切换强度或者修改全局默认配置时，顶层系统提示词基线保持**逐字节完全相同，不带任何变化**。
 
-档位切换通过在当前轮次用户消息的末尾追加一条增量系统提醒（`<system-reminder>`）来动态生效，这套做法与官方 `dsh-tool-skill` 的目录更新范式一致（ADR-0012）。因此**历史的 KV Cache / Prompt Cache 被完整保护**，覆盖全部多轮对话历史，不会再为重新计算前缀付出高昂代价，也不会出现延迟尖峰。
+档位切换通过在当轮用户消息的末尾追加一条增量系统提醒（`<system-reminder>`）来动态生效，这套做法与官方 `dsh-tool-skill` 的目录更新范式一致（ADR-0012）。因此历史的 KV Cache / Prompt Cache 前缀在多轮对话中得到保护，不会再为重新计算前缀付出高昂代价，也不会出现延迟尖峰。
+
+模式提醒只有在宿主把它写入会话历史（`session/event` 且 `source.kind: 'ponytail-mode-update'`、id 匹配）后才算提交。请求被中止、取消或提醒未落盘时，会在同 id 重试或下一轮重新生成。
+
+例外与边界：在面板里显式「恢复默认」（`unset`）不是会话内切档，而是撤回已持久化的补丁值；跟随型会话会回落到优先级链的下一级并重定提示词基线。禁用主技能 `ponytail` 会同时停掉整个梯子注入与档位提醒，直到重新启用。全局关闭期间新建的会话只保存未激活占位、不注入提示词；首次激活时（包括在新进程里从磁盘恢复）基线会锁定到当时生效的档位，不会沿用陈旧的 full 基线。
 
 ## 包含技能
 
@@ -68,13 +75,13 @@ stop ponytail        同 off，整句匹配
 
 ## 技能正文与描述语言
 
-技能正文全部取自上游 DietrichGebert/ponytail v4.10.3，按原样保留英文。有两处内容在 DSH 里不适用，我们改成了真实的落点：`ponytail-gain` 的数据来源指向本仓的 `assets/*.svg`（上游的 `benchmarks/` 目录没有随仓库带过来），`ponytail-help` 的配置与更新章节改为介绍 profile 补丁和 `dsh plugin`。
+技能正文以上游 DietrichGebert/ponytail 的英文原文为基准，并带有逐技能登记的本地改写（DSH 宿主适配与实测修正）。改写清单维护在 [`docs/upstream-rewrites.md`](https://github.com/Wenaixi/dsh-ponytail/blob/main/docs/upstream-rewrites.md)，由 `scripts/verify.mjs` 断言，上游同步不会悄悄覆盖本地修复。
 
-模型目录和配置表单里看到的描述文字是同一个字符串，具体显示哪种语言由 `skillDescriptionLang` 决定，它有三种状态：显式中文 `zh`、显式英文 `en`、以及未配置的 `auto`。未配置时跟随宿主 `locale.preference` 的设置（选中英文就对齐英文，其他情况一律回落中文）。一旦显式选定，语言就锁定不变。两套描述的真源分别是 `skills/descriptions.zh.json` 和 `skills/descriptions.en.json`，通过 `ctx.remote.ponytail.snapshot()` 实时下发。
+模型目录和配置表单里看到的描述文字是同一个字符串，具体显示哪种语言由 `skillDescriptionLang` 决定，它有三种状态：显式中文 `zh`、显式英文 `en`、以及未配置的 `auto`。未配置时跟随宿主 `locale.preference` 的设置（选中英文就对齐英文，其他情况一律回落中文）。一旦显式选定，语言就锁定不变。两套描述的真源分别是 `skills/descriptions.zh.json` 和 `skills/descriptions.en.json`，通过 `ctx.remote.ponytail.snapshot()` 实时下发。如果描述文件缺少某一项或整份不可读，该项依次回退到当前语言的内置短描述、技能 `SKILL.md` 的 frontmatter，最后退到技能 id；配置面板与模型目录共用这条回退路径。
 
 ## 配置面板
 
-已安装插件的卡片详情里内嵌了一块配置面板，包含强度等级控制、6 个技能各自的独立开关、一键重置按钮，以及一条三级优先级诊断链，逐项显示环境变量、profile 补丁和内置兜底当前的值与是否生效。
+已安装插件的卡片详情里内嵌了一块配置面板，包含强度等级控制、6 个技能各自的开关（关闭主技能 ponytail 会同时停掉整个梯子注入与档位提醒）、一键重置按钮，以及一条三级优先级诊断链，逐项显示环境变量、profile 补丁和内置兜底当前的值与是否生效。重置确认框会写明重置后生效的部署默认档位；等级被环境变量锁定时，则如实说明运行等级不会改变。
 
 等级分段控件只反映真正持久化下来的配置。如果补丁里没有写 `defaultMode`，控件就会高亮末尾追加的那一段 `unset`。当前实际运行的等级则单独显示在诊断区的标题文字里，两者不会混淆。
 
@@ -82,10 +89,10 @@ stop ponytail        同 off，整句匹配
 
 | 通道 | 范围 | 落点 |
 |---|---|---|
-| `ctx.configForms.get('ponytail')` | 默认等级与禁用的技能，写入时自带 revision 冲突检测 | `profiles/<name>/cordis.patch.yml` |
+| `ctx.configForms.get('ponytail')` | 等级、技能开关与描述语言，写入时自带 revision 冲突检测 | `profiles/<name>/cordis.patch.yml` |
 | `ctx.remote.ponytail.snapshot()` | 当前运行的等级与三级诊断链（只读） | In-memory RPC |
 
-如果某个 profile 没有完整的 UI 服务组合（比如 headless、CLI 这类环境），配置会自动平稳回退到 `profiles/<name>/ponytail/config.json`，与最新的 DSH 纯净 profile 架构完全一致。
+如果某个 profile 没有完整的 UI 服务组合（比如 headless、CLI 这类环境），配置会自动平稳回退到 `profiles/<name>/ponytail/config.json`，与最新的 DSH 纯净 profile 架构完全一致。如果宿主的 settings 服务在插件之后才启动，或在 profile 重载时被替换，配置读写会跟随新的服务实例；旧实例迟到的拒绝回执不会告警或改写状态。没有 settings 服务时，无法归一的字符串 `defaultMode` 会保留在诊断链里，不会被悄悄归一成合法档位。
 
 ## 上游映射
 
@@ -98,9 +105,9 @@ stop ponytail        同 off，整句匹配
 | `ponytail-state.js` | `src/ponytail-state.ts`（flag 文件读写、会话基线管理、重载） |
 | `ponytail-activate.js` | `src/ponytail.ts`（`agent/created` 钩子） |
 | `ponytail-mode-tracker.js` | `src/ponytail-commands.ts`（`createCommandDispatcher`） |
-| `ponytail-subagent.js` | `src/ponytail.ts`（`agent/created`、`PONYTAIL_SUBAGENT_MATCHER`） |
+| `ponytail-subagent.js` | `src/ponytail.ts`（`agent/created`、`PONYTAIL_SUBAGENT_MATCHER`：逗号分隔的字面量，不区分大小写） |
 
-提示词通过 `systemPrompt.section('ponytail')` 注入，位置在 `order: 50`，正好夹在 `persona`（0）和工具（100）之间。切到 `off` 之后，生成提示词的开销为零。标志文件和配置都按 profile 目录各自保存，多实例之间完全隔离。
+提示词通过 `systemPrompt.section('ponytail')` 注入，位置在 `order: 50`，正好夹在 `persona` 前缀（0）与第一个工具段 `TOOL_BASH`（1000）之间。切到 `off` 之后不再生成任何提示词文本（零 token），但每一轮仍会做一次轻量的状态同步（读取设置与 flag 文件）。标志文件和配置都按 profile 目录各自保存，多实例之间完全隔离。
 
 ## 开发与门禁
 
@@ -109,11 +116,16 @@ pnpm typecheck              # tsc --noEmit
 pnpm build                  # tsc 出 lib/，再由 scripts/build-client.mjs 生成 lib/client.js
 node scripts/verify.mjs     # 静态契约门禁：产物、技能、零 tool、落点、locale
 node scripts/docs-verify.mjs # 文档与版本一致性门禁
-node scripts/behavior.test.mjs  # 行为测试套件全绿
+pnpm test                   # 行为套件加 package.json 的 test 中列出的其余 Node 套件
+node scripts/behavior.test.mjs  # 快速回路：只跑行为套件
+node scripts/update-badges.mjs --check     # README 徽章与 engines.dsh 一致
+node scripts/pack-variant.mjs dsh-ponytail  # 在临时目录做变体打包自检（不发布）
 
 dsh --profile <profile> --patch ./cordis.patch.yml --dump-config  # 验证补丁解析
-pnpm dsh web --patch ./cordis.patch.yml   # 热重载联调
+dsh web --patch ./cordis.patch.yml   # 热重载联调
 ```
+
+依赖平台的用例会通过 `node:test` 声明前提并跳过而不是失败（例如 Windows 上无法创建符号链接的权限用例、POSIX 权限位用例）。跳过表示当前环境没有执行该用例，不等于它已经通过。
 
 ## 协议
 

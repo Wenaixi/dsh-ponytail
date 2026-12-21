@@ -75,6 +75,14 @@ export declare function createCommandDispatcher(env: CommandDispatcherEnv): Comm
 export { resolveSessionId };
 export interface TurnCoordinatorEnv extends CommandDispatcherEnv {
     skillDir: string;
+    /**
+     * 本实例是否仍挂载在宿主 fiber 上（可选，缺省视为始终活跃）。
+     *
+     * 热重载 / HMR 卸载只注销监听器，无法取消已经进入 handlePreStep 的调用：
+     * 它在 await next() 期间被卸载后，若继续 consumeSessionTransition 并全量
+     * 重写 session-states.json，就会用旧闭包的内存表覆盖新实例刚写入的数据。
+     */
+    isActive?: () => boolean;
 }
 export interface TurnCoordinator {
     handlePreStep(payload: unknown, next: () => Promise<unknown>): Promise<unknown>;
@@ -91,7 +99,7 @@ export interface TurnCoordinator {
  * 1. Waterfall 不断链（异常捕获并穿透）；
  * 2. KV Cache 保护（顶层基线不可变，所有动态变动收敛在当前轮次尾部）；
  * 3. 单通知幂等（同轮重试时原地替换，绝不重复 push）；
- * 4. 发射标记收敛时机（仅在 downstream.kind === 'enter' 后标记已发射）；
+ * 4. 发射标记收敛时机（仅在宿主确认提醒入历史后提交已发射，未确认则重试/下轮补发）；
  * 5. 多会话隔离（基于 sessionId 独立闭环）；
  * 6. 纯命令只读安全（裸 /ponytail 无副作用）。
  */

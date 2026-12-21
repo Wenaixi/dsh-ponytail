@@ -12,7 +12,7 @@ import { writeFile } from 'node:fs/promises'
  * 内联在字符串模板里极易被误编辑；此处集中生成，源码只此一份。
  *
  * 迁移到官方配置组合后（本文件在 5.1.0 起）：
- * - 可持久化字段（defaultMode、disabledSkills）经 `ctx.configForms.get('ponytail')`
+ * - 可持久化字段（defaultMode、disabledSkills、skillDescriptionLang）经 `ctx.configForms.get('ponytail')`
  *   读写，由宿主的 settings 服务落 profile 补丁，并自带 revision 冲突保护；
  * - 只读推导值（优先级诊断链、当前生效等级）经 `ctx.remote.ponytail.snapshot()` 读取；
  * - 一键重置走两条 `op:'unset'`，不再需要自制的 POST 端点。
@@ -44,7 +44,7 @@ if (SKILL_IDS_BUILD.length !== 6) {
   process.exit(1)
 }
 
-// ---- 构建期包名（双包名同源发布的唯一真源）----
+// ---- 构建期包名（包名唯一真源；当前仅维护 scoped 包名）----
 // 宿主按安装后的包名逐字校验客户端模块 id、RPC 命名空间与插槽 key，
 // 因此产物里的包名一律取自 package.json，不得硬编码。
 const PACKAGE_NAME = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).name
@@ -70,7 +70,6 @@ const content = `window.__ModuleLoader__.load({
     var ZH = ${JSON.stringify(ZH_BUILD)};
     var EN = ${JSON.stringify(EN_BUILD)};
     // t 在 apply 时经 ctx.locale.bind 赋值；组件读取 factory 级变量（不接收 ctx，铁律）
-    var localeCtx = null;
     var t = function (key, params) {
       var s = ZH[key];
       if (typeof s === "string" && params) {
@@ -111,7 +110,7 @@ const content = `window.__ModuleLoader__.load({
         alignItems: "center",
         gap: "10px",
         padding: "8px 10px",
-        borderRadius: "var(--dsw-radius-sm, 6px)",
+        borderRadius: "var(--dsw-radius-sm)",
         backgroundColor: "var(--dsw-alias-bg-layer-1)",
       },
       chainMain: {
@@ -128,14 +127,15 @@ const content = `window.__ModuleLoader__.load({
       chainLoc: {
         fontSize: "11px",
         color: "var(--dsw-alias-label-tertiary)",
-        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+        // 等宽字体走宿主 token：主题自定义代码字体时这一行跟随，不硬编码字体栈
+        fontFamily: "var(--ds-font-family-code, var(--dsw-font-family, ui-monospace, SFMono-Regular, Menlo, monospace))",
       },
       row: {
         display: "flex",
         alignItems: "center",
         gap: "12px",
         padding: "8px 10px",
-        borderRadius: "var(--dsw-radius-sm, 6px)",
+        borderRadius: "var(--dsw-radius-sm)",
         backgroundColor: "var(--dsw-alias-bg-layer-1)",
       },
       rowText: {
@@ -184,6 +184,9 @@ const content = `window.__ModuleLoader__.load({
       },
       getChainRowState: function (source, tFn) {
         var tr = tFn || t;
+        if (!source || typeof source !== "object") {
+          return { dot: "idle", tone: "quiet", text: tr("chain.unset") };
+        }
         if (source.problem) {
           return { dot: "error", tone: "danger", text: tr("problem." + source.level) };
         }
@@ -201,6 +204,42 @@ const content = `window.__ModuleLoader__.load({
           return s && s.level === "env" && s.hit;
         });
       },
+      // 等级分段面板该显示哪些提示行。未配置与 env 锁定同时成立时只留 lockedHint：
+      // 锁定意味着真正生效的是更高优先级的环境变量，此时再说「由内置兜底决定」
+      // 就是同一快照里的自相矛盾（与 unset 把 currentMode 停在旧档同类）。
+      // 补丁里是非法值时同样不能说「补丁没有等级」：优先级链的 patch 行已经报
+      // problem.patch，两句话在同一面板里互相打架。此时改用 invalidHint。
+      getModeHintKeys: function (flags) {
+        var f = flags || {};
+        var keys = [];
+        if (f.ready && !f.modeConfigured && !f.levelLocked) keys.push(f.patchProblem ? "mode.invalidHint" : "mode.unsetHint");
+        if (f.levelLocked) keys.push("mode.lockedHint");
+        if (!f.writable && f.ready) keys.push("state.readOnly");
+        return keys;
+      },
+      // 模式值的显示名：优先走字典（mode.<value>），字典没有该键时原样返回。
+      // 未知值（手写补丁里的脏值）必须仍然可见，不能被吞成空串。
+      getModeLabel: function (value, tFn) {
+        var tr = tFn || t;
+        var key = "mode." + value;
+        var label = tr(key);
+        return label === key ? String(value) : label;
+      },
+      // 宿主 Config 是宽松的 any()（手写补丁可能塞进任意值），跨端快照里的
+      // defaultMode 必须在这里归一成四档之一或 null。非法值 / null 一律 null，
+      // 由面板当作「未设置」处理——直接把它交给 SegmentedControl 会得到
+      // selectedIndex=-1，整组 tab 的 tabIndex 全为 -1，键盘彻底不可达。
+      normalizeModeValue: function (raw) {
+        var allowed = ["off", "lite", "full", "ultra"];
+        if (typeof raw !== "string") return null;
+        var normalized = raw.trim().toLowerCase();
+        return allowed.indexOf(normalized) >= 0 ? normalized : null;
+      },
+      // 描述语言同理：只认 zh / en，其余（含 null、'fr' 这类手写脏值）都按
+      // 「跟随宿主」处理，保证三段控件永远有合法选中项。
+      normalizeDescLang: function (raw) {
+        return raw === "zh" || raw === "en" ? raw : "auto";
+      },
       buildSetModeOps: function (mode) {
         return [{ op: "set", path: ["defaultMode"], value: mode }];
       },
@@ -211,11 +250,13 @@ const content = `window.__ModuleLoader__.load({
           : current.concat([name]);
         return [{ op: "set", path: ["disabledSkills"], value: next }];
       },
+      // 批量重置只动「等级 + 技能开关」两项。技能描述语言是独立标量：
+      // 语言控件自带常驻的「跟随宿主」段负责把它 unset，重置顺手清掉等于
+      // 无预警抹掉用户锁定的偏好，也与确认框只承诺等级与技能的文案不符。
       buildResetOps: function () {
         return [
           { op: "unset", path: ["defaultMode"] },
           { op: "unset", path: ["disabledSkills"] },
-          { op: "unset", path: ["skillDescriptionLang"] },
         ];
       },
       buildSetDescLangOps: function (lang) {
@@ -223,6 +264,11 @@ const content = `window.__ModuleLoader__.load({
           return [{ op: "unset", path: ["skillDescriptionLang"] }];
         }
         return [{ op: "set", path: ["skillDescriptionLang"], value: lang }];
+      },
+      // 重置后等级的实际去处：user 层被 unset 后生效值回到基座（部署默认），
+      // 基座没有合法档位时回到内置兜底 full。确认框据此动态承诺，不能写死 full。
+      getResetLevel: function (baseMode) {
+        return this.normalizeModeValue(baseMode) || "full";
       },
     };
     exports.CardController = CardController;
@@ -238,9 +284,42 @@ const content = `window.__ModuleLoader__.load({
       return CardController.getChainRowState(source);
     }
 
+    function modeLabel(value) {
+      return CardController.getModeLabel(value);
+    }
+
+    /**
+     * 分段控件的配套面板。
+     *
+     * 宿主 SegmentedControl 把每个分段渲染成 role="tab"，id 为 <id>-<value>，
+     * 并用 aria-controls 指向 <id>-<value>-panel（ui-primitives 契约）。
+     * 使用方必须真的渲染这些面板，否则读屏器按 tabs 模式导航时目标不存在。
+     * 两个分段控件共享同一块内容、没有独立视图：只为当前选中值放入内容，
+     * 其余面板保留空容器并 hidden，保证每个 aria-controls 都能解析到元素。
+     */
+    function segmentPanels(id, value, options, content) {
+      return options.map(function (option) {
+        var active = option.value === value;
+        return e("div", {
+          key: "panel-" + option.value,
+          id: id + "-" + option.value + "-panel",
+          role: "tabpanel",
+          "aria-labelledby": id + "-" + option.value,
+          hidden: !active,
+          style: active ? { display: "flex", flexDirection: "column", gap: "12px" } : undefined,
+        }, ...(active ? content : []));
+      });
+    }
+
     function ChainRow(props) {
       const source = props.source;
+      if (!source || typeof source !== "object") return null;
       const visual = chainRowState(source);
+      // location 由宿主下发，其中 fallback 是中文「代码常量」：按 level 查本地字典，
+      // 未知 level（未来新增来源）才回退原值，英文界面不得残留宿主中文。
+      const locKey = "location." + source.level;
+      const localized = t(locKey);
+      const location = localized === locKey ? source.location : localized;
       return e(
         "div",
         { style: L.chainRow },
@@ -249,7 +328,7 @@ const content = `window.__ModuleLoader__.load({
           "div",
           { style: L.chainMain },
           e("span", { style: L.chainName }, t("level." + source.level)),
-          e("span", { style: L.chainLoc }, source.location + " = " + (source.value === null ? t("chain.valueUnset") : source.value))
+          e("span", { style: L.chainLoc }, location + " = " + (source.value === null ? t("chain.valueUnset") : source.value))
         ),
         e(P.Tag, { tone: visual.tone }, visual.text)
       );
@@ -257,12 +336,31 @@ const content = `window.__ModuleLoader__.load({
 
     function PrioritySection(props) {
       const report = props.priority;
+      const status = props.status;
       if (!report || !Array.isArray(report.chain) || report.chain.length === 0) {
+        // 加载中与不可用是两回事：status 为 loading 时诊断接口还没答复，
+        // 不能误报「诊断信息不可用，请确认宿主版本」。
+        // 不可用再按根因分两种：命名空间/方法不存在（多半是宿主版本太旧）
+        // 与调用失败（网络中断、宿主重启等瞬时问题）。后者必须给出重试入口，
+        // 否则一次瞬时失败会让整个诊断段在本页生命周期内永久不可用。
+        const unavailable = status === "unavailable";
+        const transient = unavailable && props.reason === "error";
         return e(
           "div",
           { style: L.section },
           e("h4", { style: L.title }, t("priority.title")),
-          e("p", { style: L.hint }, t("priority.unavailable"))
+          e("p", { style: L.hint }, status === "loading"
+            ? t("state.loading")
+            : transient
+              ? t("priority.unavailableTransient")
+              : t("priority.unavailable")),
+          unavailable
+            ? e(P.Button, {
+                variant: "outline",
+                size: "sm",
+                onClick: function () { if (props.reloadRemote) props.reloadRemote(); },
+              }, t("priority.retry"))
+            : null
         );
       }
       return e(
@@ -273,13 +371,15 @@ const content = `window.__ModuleLoader__.load({
           "p",
           { style: L.hint },
           t("priority.intro"),
-          e("strong", { style: { color: "var(--dsw-alias-label-primary)" } }, report.effective)
+          e("strong", { style: { color: "var(--dsw-alias-label-primary)" } }, modeLabel(report.effective))
         ),
         e(
           "div",
           { style: { display: "flex", flexDirection: "column", gap: "6px" } },
           report.chain.map(function (source) {
-            return e(ChainRow, { key: source.level, source: source });
+            return source && typeof source === "object"
+              ? e(ChainRow, { key: source.level, source: source })
+              : null;
           })
         )
       );
@@ -315,10 +415,12 @@ const content = `window.__ModuleLoader__.load({
      * remote.ponytail 就永远不会出现——面板因此永久停在「诊断信息不可用」，
      * 而宿主完全正常。写法参照官方第三方插件 dsh-experimental-client-ui-voice-input。
      *
-     * result.create 是网关不校验的钩子（requireStrictCodec 只看 mode === "strict"，
-     * 见 dsh-api-gateway/lib/client.js:2073），解码走 result.decode，缺省即原样透传
-     * （同文件 1801 行）。因此返回恒等函数即可把服务端 JSON 原样送进面板，
-     * 不必为此引入 zod。
+     * result.create 是 TypertRemoteValue 的解析器工厂（deepseek-harness/packages/
+     * typert/protocol/src/types.ts:535-537）：零参调用，返回一个 TypertSchema，
+     * 而 TypertSchema 只要求 parse（同文件 :326-333）。网关眼下不校验它
+     *（requireStrictCodec 只看 mode === "strict"，见 dsh-api-gateway/lib/client.js:2073），
+     * 解码走 result.decode，缺省即原样透传（同文件 1801 行）——但契约不能因此写错，
+     * 旧写法 create: function (value) { return value } 是值恒等函数，形状不符。
      */
     var PONYTAIL_REMOTE = {
       package: "${PACKAGE_NAME}",
@@ -333,7 +435,10 @@ const content = `window.__ModuleLoader__.load({
           result: {
             mode: "strict",
             typeSymbol: "${PACKAGE_NAME}/types#PonytailSnapshot",
-            create: function (value) { return value; },
+            // rc.4 契约：create 是零参工厂，返回只要求 parse 的 TypertSchema。
+            create: function () {
+              return { parse: function (value) { return value; } };
+            },
           },
           sourceLocation: {
             file: "src/ponytail-remote.ts",
@@ -345,7 +450,8 @@ const content = `window.__ModuleLoader__.load({
     };
     /** 挂载失败时的快照 store：面板按 status 降级为不显示该段。 */
     function createUnavailableStore() {
-      var store = createStore({ status: "unavailable", value: null });
+      // reason=missing：远程服务本身不存在，重试也不会变好，提示宿主版本。
+      var store = createStore({ status: "unavailable", value: null, reason: "missing" });
       store.reload = function () {};
       store.dispose = function () {};
       return store;
@@ -363,24 +469,33 @@ const content = `window.__ModuleLoader__.load({
     function createRemoteStore(ctx, namespace) {
       var store = createStore({ status: "loading", value: null });
       var method = "snapshot";
+      // 代际序号：初始加载与写入后的 reload 可能乱序返回，只有最后一次请求
+      // 有权提交快照；先发后到的旧响应必须丢弃，否则诊断段会短暂说谎。
+      var generation = 0;
 
-      var fail = function () {
-        store.set({ status: "unavailable", value: null });
+      var fail = function (reason) {
+        // reason 区分「命名空间/方法不存在」（missing，提示宿主版本）
+        // 与「调用失败」（error，可重试），面板据此决定文案与是否给重试按钮。
+        store.set({ status: "unavailable", value: null, reason: reason });
       };
 
       var load = function () {
+        var token = ++generation;
         var ns = ctx.get("remote." + namespace);
         if (ns === undefined || ns === null || typeof ns[method] !== "function") {
-          fail();
+          fail("missing");
           return;
         }
         Promise.resolve(ns[method]()).then(function (response) {
+          if (token !== generation) return;
           if (response && response.ok === true) store.set({ status: "ready", value: response.value });
-          else fail();
-        }).catch(fail);
+          else fail("error");
+        }).catch(function () {
+          if (token === generation) fail("error");
+        });
       };
       load();
-      // 配置表单写入成功后由面板调用：重新拉一次服务端真值（当前等级可能已变）
+      // 面板写入成功后、configForms 快照变化时调用：重新拉一次服务端真值（当前等级可能已变）
       store.reload = load;
       store.dispose = function () {};
       return store;
@@ -423,7 +538,7 @@ const content = `window.__ModuleLoader__.load({
       }, [props.mutate, snapshot.revision]);
 
       const setMode = React.useCallback(function (mode) {
-        applyOps(CardController.buildSetModeOps(mode), t("toast.modeChanged", { name: mode }));
+        applyOps(CardController.buildSetModeOps(mode), t("toast.modeChanged", { name: modeLabel(mode) }));
       }, [applyOps]);
 
       // 技能开关：disabledSkills 是覆盖式数组，每次写入都带上「目标技能的最终启用态」
@@ -440,16 +555,41 @@ const content = `window.__ModuleLoader__.load({
       }, [applyOps]);
 
       const config = snapshot.value || {};
-      const defaultMode = typeof config.defaultMode === "string" ? config.defaultMode : null;
-      const modeConfigured = defaultMode !== null;
+      // 三态判定只认 user 层：value 是 schema 解析后的段落（defaults → composition base → user），
+      // 基座值也会出现在 value 里；user 字段出现才代表用户显式覆盖过。
+      // 展示值仍取 value（生效值），技能开关的 disabled 也读 value（生效集合）。
+      const user = snapshot.user !== null && typeof snapshot.user === 'object' ? snapshot.user : {};
+      // 基座层（部署默认）同样是解析结果的一部分：它出现在 value 里，却不在 user 层。
+      // 展示值取 value，提示语则要区分「本层没显式配」与「压根没配」。
+      const base = snapshot.base !== null && typeof snapshot.base === 'object' ? snapshot.base : {};
+      // 快照值可能是 null（YAML 空值）或任意手写脏值：先经纯函数归一，
+      // 只有合法档位且 user 层显式写过才算「已配置」。null 必须当未配置，
+      // 否则控件 value=null 会让宿主求下标 -1、整组 tab 失去键盘可达性。
+      const defaultMode = CardController.normalizeModeValue(config.defaultMode);
+      const modeConfigured = defaultMode !== null && Object.hasOwn(user, 'defaultMode');
+      const hasLocalDefault = config.defaultMode !== undefined && config.defaultMode !== null
+        && String(config.defaultMode).trim().length > 0;
+      const invalidLocalMode = snapshot.status === "ready" && hasLocalDefault && defaultMode === null;
       const levelLocked = CardController.isLevelLocked(remote ? remote.priority : null);
+      // 补丁值非法时服务端优先级链会把 patch 行标成 problem：提示行必须与它一致，
+      // 不能一边说「值无效」、一边又说「补丁没有等级」。
+      const patchProblem = !!(remote && remote.priority && Array.isArray(remote.priority.chain)
+        && remote.priority.chain.some(function (source) {
+          return source && source.level === "patch" && source.problem;
+        }));
 
-      // 描述语言：三态（src/ponytail.ts 已去 Schema 默认值）。快照里读得到字段 = 显式配置
+      // 描述语言：三态（src/ponytail.ts 已去 Schema 默认值）。user 层读得到字段 = 显式配置
       // （zh/en，锁定）；读不到 = 未配置（跟随宿主）。
       // remote.skillLang 是服务端解析后的实际语言（显式值或按宿主对齐值），
       // 未配置时用它提示「当前跟随到 zh/en」。
-      var descLangConfigured = typeof config.skillDescriptionLang === "string";
-      var descLang = descLangConfigured ? config.skillDescriptionLang : "auto";
+      var descLang = CardController.normalizeDescLang(config.skillDescriptionLang);
+      var descLangConfigured = descLang !== "auto" && Object.hasOwn(user, 'skillDescriptionLang');
+      // 基座层显式给了合法语言时，实际生效的是部署默认，而不是「跟随宿主」：
+      // 跟随宿主的说法只对 auto 成立。非法/auto 的基座值不参与该提示。
+      var rawBaseLang = Object.hasOwn(base, 'skillDescriptionLang')
+        ? CardController.normalizeDescLang(base.skillDescriptionLang)
+        : undefined;
+      var langBase = rawBaseLang === "auto" ? undefined : rawBaseLang;
       // 「跟随宿主」是三态之一，不是一次性选项：用户配过一次 zh/en 后仍必须能切回来。
       // 因此第三段常驻，不按是否配置追加（等级控件的「未设置」段是「没配过」的状态标记，
       // 那里随配置收走合理，这里不行）。auto 固定排在末尾，zh/en 继续占 0、1 段。
@@ -468,7 +608,12 @@ const content = `window.__ModuleLoader__.load({
         { style: { display: "flex", flexDirection: "column", gap: "16px", maxWidth: "720px" } },
         e("h3", { style: { fontSize: "15px", fontWeight: "600", margin: "0", color: "var(--dsw-alias-label-primary)" } },
           t("panel.title")),
-        e(PrioritySection, { priority: remote ? remote.priority : null }),
+        e(PrioritySection, {
+          priority: remote ? remote.priority : null,
+          status: snapshotRemote.status,
+          reason: snapshotRemote.reason,
+          reloadRemote: props.reloadRemote,
+        }),
         e(
           "div",
           { style: L.section },
@@ -486,22 +631,29 @@ const content = `window.__ModuleLoader__.load({
             disabled: busy || !writable || levelLocked,
             onChange: setMode,
           }),
-          !modeConfigured
-            ? e("p", { style: L.hint }, t("mode.unsetHint"))
-            : null,
-          levelLocked
-            ? e("p", { style: Object.assign({}, L.hint, { color: "var(--dsw-alias-state-warn-primary)" }) }, t("mode.lockedHint"))
-            : null,
-          !writable && snapshot.status === "ready"
-            ? e("p", { style: Object.assign({}, L.hint, { color: "var(--dsw-alias-state-warn-primary)" }) }, t("state.readOnly"))
-            : null
+          ...segmentPanels("ponytail-mode", modeConfigured ? defaultMode : "unset", modeOptions(modeConfigured),
+            CardController.getModeHintKeys({
+              modeConfigured: modeConfigured,
+              levelLocked: levelLocked,
+              patchProblem: patchProblem || invalidLocalMode,
+              writable: writable,
+              ready: snapshot.status === "ready",
+            }).map(function (key) {
+              // unsetHint 是中性说明；锁定与只读是警告态，用颜色区分。
+              var warn = key !== "mode.unsetHint";
+              return e("p", {
+                key: key,
+                style: warn ? Object.assign({}, L.hint, { color: "var(--dsw-alias-state-warn-primary)" }) : L.hint,
+              }, t(key));
+            }))
         ),
         e(
           "div",
           { style: L.section },
           e("h4", { style: L.title }, t("skills.title")),
           e("p", { style: L.hint }, t("skills.hint")),
-          e("span", { style: Object.assign({}, L.title, { fontSize: "12px", marginTop: "4px" }) }, t("lang.title")),
+          // 子分段标题用 h5：与同一面板的 h4 分段标题构成可导航的层级，读屏器按标题跳转能到达。
+          e("h5", { style: Object.assign({}, L.title, { fontSize: "12px", marginTop: "4px" }) }, t("lang.title")),
           e(P.SegmentedControl, {
             id: "ponytail-desc-lang",
             label: t("lang.title"),
@@ -510,14 +662,26 @@ const content = `window.__ModuleLoader__.load({
             disabled: busy || !writable,
             onChange: setDescLang,
           }),
-          !descLangConfigured
-            ? e("p", { style: L.hint }, t("lang.unsetHint", { lang: t("lang." + (remote && (remote.skillLang === "en" || remote.skillLang === "zh") ? remote.skillLang : "zh")) }))
-            : e("p", { style: L.hint }, t("lang.note")),
+          ...segmentPanels("ponytail-desc-lang", descLang, descLangOptions, [
+            !descLangConfigured
+              ? e("p", { style: L.hint },
+                  langBase !== undefined
+                    // 基座已锁定具体语言：说「使用部署默认」，不能说「跟随宿主」。
+                    ? t("lang.baseHint", { lang: t("lang." + langBase) })
+                    : remote && (remote.skillLang === "en" || remote.skillLang === "zh")
+                      // 只有拿到服务端解析后的语言才敢说具体是哪种；否则只说「跟随宿主界面语言」，
+                      // 不能硬编码中文（宿主完全可能是英文界面）。
+                      ? t("lang.unsetHint", { lang: t("lang." + remote.skillLang) })
+                      : t("lang.unsetHintUnknown"))
+              : e("p", { style: L.hint }, t("lang.note")),
+          ]),
           e(
             "div",
             { style: { display: "flex", flexDirection: "column", gap: "6px" } },
             SKILL_IDS.map(function (id) {
-              const enabled = disabled.indexOf(id) < 0;
+              // 快照未就绪（loading / unavailable）时 value 不可信：不能把「没读到」
+              // 当成「没禁用」而全部显示为开启，保持中性未选中并禁用。
+              const enabled = snapshot.status === "ready" && disabled.indexOf(id) < 0;
               var meta = (remote && Array.isArray(remote.skills)
                 ? remote.skills.find(function (s) { return s.id === id; })
                 : null);
@@ -543,18 +707,32 @@ const content = `window.__ModuleLoader__.load({
         e(
           "div",
           { style: Object.assign({}, L.footer, L.last) },
-          e("span", { style: L.hint },
-            note !== null
-              ? note
-              : snapshot.status === "loading"
-                ? t("state.loading")
-                : t("state.saved")),
+          // 写入进行中优先播报「保存中」：慢写入期间不能继续显示上一次的「已保存」。
+          // role=status + aria-live=polite 让读屏器在结果落地时也能听到。
+          e("span", { style: L.hint, role: "status", "aria-live": "polite" },
+            busy
+              ? t("state.saving")
+              : note !== null
+                ? note
+                : snapshot.status === "loading"
+                  ? t("state.loading")
+                  : snapshot.status === "unavailable"
+                    ? t("state.unavailable")
+                    // 只读部署（没有写入权限）里控件全禁用，页脚不能宣称「已保存」
+                    : snapshot.writable === false
+                      ? t("state.readOnly")
+                      : t("state.saved")),
           e(P.Button, {
             variant: "outline",
             size: "sm",
             disabled: busy || !writable,
             onClick: function () {
-              if (!confirm(t("confirm.reset"))) return;
+              // 等级被 env 锁定时，unset 补丁不会改变 env 决定的等级：
+              // 确认文案必须如实说明，不能承诺「等级回到 full」。
+              // 未被锁定时，unset 后的等级是基座（部署默认）值；基座没配才是 full。
+              if (!confirm(t(levelLocked ? "confirm.resetLocked" : "confirm.reset", {
+                level: modeLabel(CardController.getResetLevel(base.defaultMode)),
+              }))) return;
               resetAll();
             },
           }, t("button.reset"))
@@ -564,25 +742,42 @@ const content = `window.__ModuleLoader__.load({
 
     async function apply(ctx) {
       // 先把只读推导值的端点挂到官方网关上：命名空间不会自动出现，
-      // 必须由客户端显式声明并 $mount。$mount 返回的 disposer 即 effect 的清理函数。
-      // 挂载失败（部署没有 remote 服务）不阻断其余能力，卡片照常出现，只是优先级段不显示。
+      // 必须由客户端显式声明并 $mount。$mount 是异步的（内部 await fiber），
+      // 而 ctx.effect 不能登记到已销毁的 fiber 上（cordis 抛 INACTIVE_EFFECT）。
+      // 因此先登记清理 effect 再 await：卸载发生在挂载窗口内时，cleanup 记下 disposed，
+      // $mount 落地后立即释放，而不是往死 fiber 上补登记。
       var mounted = null;
+      var disposed = false;
+      ctx.effect(function () {
+        return function () {
+          disposed = true;
+          if (mounted) {
+            var release = mounted;
+            mounted = null;
+            void release();
+          }
+        };
+      }, "ponytail: remote contribution");
       try {
         mounted = await ctx.remote.$mount(PONYTAIL_REMOTE);
       } catch (error) {
         if (ctx.logger) ctx.logger.warn("[ponytail] remote 贡献挂载失败（优先级诊断段将不显示）: " + String(error));
       }
-      ctx.effect(function () {
-        return function () {
-          if (mounted) void mounted();
-        };
-      }, "ponytail: remote contribution");
+      if (disposed) {
+        // fiber 在挂载窗口内被销毁：释放刚拿到的贡献并停止后续登记，
+        // 否则 locale / configForms 的 effect 同样会撞 INACTIVE_EFFECT。
+        if (mounted) {
+          var late = mounted;
+          mounted = null;
+          void late();
+        }
+        return;
+      }
 
       // 官方 locale：注册 ponytail 命名空间双语字典并绑定 t（真源 locale/*.json 构建期内嵌）
       ctx.effect(function () {
         return ctx.locale.register(NS, { zh: ZH, en: EN });
       }, "ponytail: dictionaries");
-      localeCtx = ctx.locale;
       t = ctx.locale.bind(NS);
 
       // 官方配置表单：宿主 settings 服务投影出的 ponytail 命名空间
@@ -591,10 +786,18 @@ const content = `window.__ModuleLoader__.load({
       // 只读推导值：官方 Typert 通道（ctx.remote.ponytail.snapshot()）。
       // 远程方法返回的是 { ok, value } / { ok:false, error } 信封（网关 client 侧 lib/client.js:1795-1802），
       // 这里自己拆包并折成一个最小快照 store：命名空间不可用或调用失败时停在 unavailable，
-      // 优先级段降级为不显示，不影响其余控件。此处已在上面的 $mount 完成后才读，无需重试。
+      // 优先级段降级为不显示，不影响其余控件。此处已在上面的 $mount 完成后才读；
+      // 之后由 configForms 订阅与诊断段的重试按钮重新拉取。
       var remoteStore = mounted === null
       ? createUnavailableStore()
       : createRemoteStore(ctx, "ponytail");
+
+      // configForms 快照变化后重新拉一次远程真值：语言切换、外部写入或补丁变化
+      // 都会让优先级诊断过期，而 remoteStore 只在 apply 时读过一次。没有这条订阅，
+      // 一次瞬时失败或宿主语言变化后，本面板在本页生命周期内永远不会再刷新。
+      ctx.effect(function () {
+        return scope.subscribe(function () { remoteStore.reload(); });
+      }, "ponytail: remote snapshot follows config");
 
       // 插槽注册沿用 whileServed：命名空间没被宿主服务时卡片整体不出现，
       // 部署若从未组合 settings 服务，页面上不留本插件的痕迹

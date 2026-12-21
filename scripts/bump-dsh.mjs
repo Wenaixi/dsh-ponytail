@@ -1,10 +1,7 @@
 #!/usr/bin/env node
-// scripts/bump-dsh.mjs — DSH 后缀版本递增（每个版本都带 -dsh.N）
-// 约定：初始即 4.10.0-dsh.0，上游未发版时递增 N（如 4.10.0-dsh.0 -> 4.10.0-dsh.1）
-// 上游发新版时：node scripts/bump-dsh.mjs 4.10.0 -> 4.10.0-dsh.0
-// 用法：node scripts/bump-dsh.mjs              -> 递增当前版本的 N
-//      node scripts/bump-dsh.mjs 4.10.0       -> 上游新版 4.10.0，产出 4.10.0-dsh.0
-//      node scripts/bump-dsh.mjs --set 4.10.0-dsh.2 -> 直接设为指定版本
+// @deprecated 已废弃：版本递增请用 scripts/version.mjs。
+// 本脚本产出的 -dsh.N 格式不被发布流程接受（version.mjs 明确拒绝，docs-verify 也断言 README 不出现 bump:dsh）。
+// 保留文件仅为历史参考，不再维护，禁止在文档、CI 或发布流程中引用。
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'

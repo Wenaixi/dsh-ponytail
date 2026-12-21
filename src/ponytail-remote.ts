@@ -31,9 +31,13 @@ export type { SkillLang, SkillMeta }
 /**
  * 从包内描述文件读取技能元数据；文件不可读或缺项时回退短描述。
  * 委托至领域深模块 ponytail-skills 统一实现，遵守单一真源。
+ * readDescriptions 是测试注入点，生产调用不传。
  */
-export function readSkillMeta(lang?: SkillLang): SkillMeta[] {
-  return loadSkillMeta(lang)
+export function readSkillMeta(
+  lang?: SkillLang,
+  readDescriptions?: (lang: SkillLang) => Record<string, string> | null,
+): SkillMeta[] {
+  return loadSkillMeta(lang, readDescriptions)
 }
 
 /**

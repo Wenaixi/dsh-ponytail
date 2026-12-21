@@ -45,10 +45,13 @@ effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} 
 
 ## 四、升级宿主后的核验清单
 
-1. `npm test` —— 行为测试全绿
-2. `node scripts/verify.mjs` —— 元信息与 patch 行校验
-3. 真启动 web profile，确认无 `skipping profile bundle` / `disabling profile plugin`
-4. 打开设置卡，确认技能开关能实时影响模型侧目录（这一步验的是 `loader/volatile-update` 与 invalidate 链路）
+以下命令在仓库根目录执行。本地自动门禁不能替代真实宿主与浏览器中的隔离验收。
+
+1. `pnpm typecheck && pnpm build && pnpm test` —— 类型、产物与测试全过；依赖平台或权限前提的用例由测试内 `t.skip` 声明，跳过不等于通过。
+2. `pnpm verify && pnpm docs:verify` —— 元信息、静态契约与文档一致性校验。
+3. `node scripts/update-badges.mjs --check` 与 `node scripts/pack-variant.mjs dsh-ponytail` —— README 徽章与临时目录变体打包自检。
+4. 在全新 `DSH_HOME` 的隔离 profile 上启动 web（如 `DSH_HOME=/tmp/dsh-verify-$(date +%s)`），确认无 `skipping profile bundle` / `disabling profile plugin`。**不要指向真实的 web / desktop profile**：那是在为用户服务的主实例，属于禁区。
+5. 打开设置卡，确认技能开关能实时影响模型侧目录（这一步验的是 `loader/volatile-update` 与 invalidate 链路）。
 
 ## 五、兼容声明的判定规则
 
@@ -57,7 +60,7 @@ effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} 
 本插件声明 `engines.dsh: ">=0.3.0-0 <=0.3.99"`，因此判定只看这一条。
 
 下界用 `0.3.0-0` 而非字面 `0.3.0`：字面 `>=0.3.0` 在 `includePrerelease` 判定下会拒掉
-当前最新发布的 `0.3.0-rc.2`（实测 `satisfies('0.3.0-rc.2','>=0.3.0',includePrerelease)=false`）；
+一个具体的预发布例子 `0.3.0-rc.2`（实测 `satisfies('0.3.0-rc.2','>=0.3.0',includePrerelease)=false`）；
 `-0` 表示放行 0.3.0 整条预发布线（alpha/rc）到正式版 `0.3.0`，但拒绝一切 `<0.3.0`。
 上界 `<=0.3.99` 放行 `0.3.x` 全部补丁、拒绝 `0.3.100` 与 `0.4.0`；不再用钉死某个 rc
 的精确端点（宿主每发一个 rc 都要跟着抬端点的旧纪律随之退役）。

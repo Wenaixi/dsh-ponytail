@@ -19,7 +19,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -35,8 +35,26 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Committed artifacts match the build
+        # lib/ 已提交且是 main/types 入口，build 会整体覆盖它。这一步把覆盖后的
+        # 结果与 HEAD 比对，产物滞后于源码时立即变红。排除 sourcemap：它内嵌
+        # 源文件路径，跨平台会产生噪声差异。
+        # git diff 看不见未跟踪文件：新增模块忘了 git add 时这里会假绿，而
+        # GitHub 直装（免构建，直接跑 lib/）的用户会在运行期 MODULE_NOT_FOUND。
+        # --intent-to-add 只登记空条目、不暂存内容，让新文件以全新增形式进入 diff。
+        run: git add --intent-to-add lib && git diff --exit-code --ignore-cr-at-eol -- lib ':!lib/*.map'
+
       - name: Verify (6 skills, no tool registration)
         run: pnpm verify
+
+      - name: Docs verify (version policy consistency)
+        run: pnpm docs:verify
+
+      - name: Badge consistency (README vs engines.dsh)
+        run: node scripts/update-badges.mjs --check
+
+      - name: Pack variant smoke (future unscoped ownership)
+        run: node scripts/pack-variant.mjs dsh-ponytail
 
       - name: Behavior tests
         run: pnpm test

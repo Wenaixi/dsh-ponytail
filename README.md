@@ -4,9 +4,9 @@
 
 [![npm](https://img.shields.io/npm/v/@wenaixi%2Fdsh-ponytail?label=npm&color=CB3837)](https://www.npmjs.com/package/@wenaixi/dsh-ponytail)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.3.99-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
-[![Node](https://img.shields.io/badge/node-%3E%3D20-5FA04E)](https://nodejs.org)
-[![pnpm](https://img.shields.io/badge/pnpm-%3E%3D11-F69220)](https://pnpm.io)
+[![DSH](https://img.shields.io/badge/DSH-0.3.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
+[![Node](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-5FA04E)](https://nodejs.org)
+[![pnpm](https://img.shields.io/badge/pnpm-%3E%3D10-F69220)](https://pnpm.io)
 
 <p align="center">
   <img src="./assets/logo.png" alt="@wenaixi/dsh-ponytail" width="128" height="128"><br/>
@@ -19,14 +19,14 @@ A DeepSeek Harness (DSH) port of [DietrichGebert/ponytail](https://github.com/Di
 
 A counter-weight to LLM boilerplate and over-engineering: deletion over addition, boring over clever, and fewest files possible. Challenge requirements before writing code (YAGNI), prioritize existing functions and standard libraries, and solve in one line when possible.
 
-Features a **Zero Cache Miss Architecture** (ADR-0012): session baseline is locked permanently, and dynamic intensity switches take effect via turn-end reminders, leaving historical prompt / KV cache 100% untouched across long conversations. Ships as a pure `dsh.bundle`, writes zero garbage to your home root, uninstalls cleanly, and rebuilds itself through HMR.
+Features a **Zero Cache Miss Architecture** (ADR-0012): once a session is activated, its SystemPrompt baseline stays locked, and in-session level switches take effect through reminders appended to the current user message, leaving the historical prompt / KV cache prefix byte-identical across long conversations. Ships as a pure `dsh.bundle`, registers no HTTP endpoints, and stores state only under the active profile directory (`profiles/<name>/ponytail/`) or `$DSH_HOME/ponytail` when no profile directory is available. Its Cordis effects are disposed on unload. Rebuilt artifacts load at the next profile recomposition (a patch change or a `dsh plugin` operation); enable HMR source watching or restart the host to apply a rebuild immediately.
 
 ## Install
 
 Needs the DSH runtime (`npm i -g @deepseek-ai/dsh`). Node and pnpm floors are in the badges above. Examples use the `web` profile; substitute your own profile name.
 
 ```bash
-# Install (automatic HMR reload)
+# Install
 dsh plugin --profile <profile> add @wenaixi/dsh-ponytail
 
 # Remove
@@ -39,7 +39,8 @@ dsh --profile <profile> --dump-config | grep -A2 ponytail
 ## Usage
 
 ```
-/ponytail            Switch to full mode (all 7 rungs active)
+/ponytail            Report the current level (does not switch)
+/ponytail full       Switch to full mode (all 7 rungs active)
 /ponytail lite       Do the bare minimum
 /ponytail ultra      Challenge the requirement itself first
 /ponytail off        Disable injection
@@ -47,13 +48,19 @@ dsh --profile <profile> --dump-config | grep -A2 ponytail
 stop ponytail        Equivalent to off (exact match)
 ```
 
-Intensity levels reset on each new session according to `env > Profile patch > fallback full`. Therefore, `/ponytail <level>` is session-scoped. To persist across restarts and new sessions, use `/ponytail default <level>`.
+Persisted defaults accept `off`, `lite`, `full`, and `ultra`. `review` is a temporary pointer mode triggered by `/ponytail-review` and is not stored as a default or session baseline. Bare `/ponytail` only reports the current level; `stop ponytail` and `/ponytail off` switch the current session off.
+
+Intensity levels reset on each new session according to `env > Profile patch > fallback full`. Therefore, `/ponytail <level>` is session-scoped. To persist across restarts and new sessions, use `/ponytail default <level>`. `PONYTAIL_DEFAULT_MODE` is captured once when the plugin is applied; changing or removing it at runtime takes effect after the profile is reloaded or the host restarted. Profile patch values are read live when the settings service reports changes.
 
 ### Zero Cache Miss Architecture
 
-When switching intensity levels within an ongoing session or updating global default configurations, the top-level SystemPrompt baseline remains **strictly byte-identical and static**. 
+For an activated session with the main `ponytail` skill enabled, switching intensity levels within the session or updating global default configurations keeps the top-level SystemPrompt baseline **strictly byte-identical and static**.
 
-Mode transitions take effect dynamically by appending an incremental system notification (`<system-reminder>`) at the end of the current turn's user message (aligned with the official `dsh-tool-skill` catalog update pattern, ADR-0012). This **100% protects historical KV Cache / Prompt Cache** across all multi-turn conversation history, eliminating costly prefill recalculations and latency spikes.
+Mode transitions take effect dynamically by appending an incremental system notification (`<system-reminder>`) at the end of the current user message (aligned with the official `dsh-tool-skill` catalog update pattern, ADR-0012). This protects the historical KV Cache / Prompt Cache prefix across multi-turn conversation history, eliminating prefill recalculations and latency spikes.
+
+Mode reminders are committed only after the host writes them into session history (`session/event` with `source.kind: 'ponytail-mode-update'` and the matching id). If a request is aborted, cancelled, or the reminder is not persisted, it is regenerated on retry or on the next turn.
+
+Exceptions and boundaries: explicitly resetting to the default (`unset` in the panel) is not an in-session switch but a withdrawal of the persisted patch value; follow-type sessions then fall back to the next level in the priority chain and rebase their prompt baseline. Disabling the main `ponytail` skill suppresses all ladder injection and mode reminders until it is re-enabled. New sessions created while the global mode is off store an inactive placeholder and render no prompt; when first activated, their baseline locks to the effective level (including when restored from disk in another process), not a stale full baseline.
 
 ## Skills
 
@@ -68,13 +75,13 @@ Mode transitions take effect dynamically by appending an incremental system noti
 
 ## Skill Bodies and Description Languages
 
-Skill bodies are retrieved directly from upstream DietrichGebert/ponytail v4.10.3 in verbatim English. Two host-incompatible details are tailored for DSH: `ponytail-gain` data sources point to `assets/*.svg` (as upstream `benchmarks/` is excluded), and `ponytail-help` configuration and update sections reference profile patches and `dsh plugin`.
+Skill bodies are based on the upstream DietrichGebert/ponytail English originals and carry registered local rewrites (DSH host adaptations and measured corrections). The per-skill rewrite list lives in [`docs/upstream-rewrites.md`](https://github.com/Wenaixi/dsh-ponytail/blob/main/docs/upstream-rewrites.md) and is asserted by `scripts/verify.mjs`, so an upstream sync cannot silently overwrite a local fix.
 
-Model catalog views and configuration forms share the exact same description string, governed by `skillDescriptionLang` (three-state: explicit Chinese `zh` / explicit English `en` / unconfigured `auto`). When unconfigured, it follows the host's `locale.preference` (English triggers English alignment; others default to Chinese). Explicit selection locks the language. Canonical descriptions reside in `skills/descriptions.zh.json` and `skills/descriptions.en.json`, served live via `ctx.remote.ponytail.snapshot()`.
+Model catalog views and configuration forms share the exact same description string, governed by `skillDescriptionLang` (three-state: explicit Chinese `zh` / explicit English `en` / unconfigured `auto`). When unconfigured, it follows the host's `locale.preference` (English triggers English alignment; others default to Chinese). Explicit selection locks the language. Canonical descriptions reside in `skills/descriptions.zh.json` and `skills/descriptions.en.json`, served live via `ctx.remote.ponytail.snapshot()`. When a description entry is missing or its file cannot be read, that item falls back to the built-in short description for the current language, then to the skill's `SKILL.md` frontmatter, and finally to its id; the panel and model catalog share this path.
 
 ## Configuration Panel
 
-The card detail view provides an embedded settings panel: intensity level control, independent toggle switches for all 6 skills, a one-click reset button, and a 3-tier priority diagnostic chain displaying environment variables, profile patches, and built-in fallbacks with their active hit states.
+The card detail view provides an embedded settings panel: intensity level control, toggle switches for all 6 skills (disabling the main `ponytail` skill turns off the entire ladder injection and mode reminders), a one-click reset button, and a 3-tier priority diagnostic chain displaying environment variables, profile patches, and built-in fallbacks with their active hit states. The reset confirmation names the deployment-default level that will apply after reset, or explains that an environment lock keeps the runtime level unchanged.
 
 The level segmented control reflects only the actual persisted configuration. When `defaultMode` is not configured in the patch, the control highlights the appended `unset` segment. The currently active runtime level is displayed distinctly in the diagnostic header text.
 
@@ -82,10 +89,10 @@ Configuration reads and writes use two official DSH channels:
 
 | Channel | Scope | Target |
 |---|---|---|
-| `ctx.configForms.get('ponytail')` | Default level & disabled skills with revision conflict checking | `profiles/<name>/cordis.patch.yml` |
+| `ctx.configForms.get('ponytail')` | Level, skill toggles & description language with revision conflict checking | `profiles/<name>/cordis.patch.yml` |
 | `ctx.remote.ponytail.snapshot()` | Active runtime level & 3-tier diagnostic chain (read-only) | In-memory RPC |
 
-Profiles lacking a full UI service bundle (headless, CLI) fall back gracefully to `profiles/<name>/ponytail/config.json`, fully aligned with the latest DSH pure profile architecture.
+Profiles lacking a full UI service bundle (headless, CLI) fall back gracefully to `profiles/<name>/ponytail/config.json`, fully aligned with the latest DSH pure profile architecture. If the host's settings service starts after the plugin or is replaced during a profile reload, configuration reads and writes follow the new service instance; late write rejections from an old instance are ignored. Without a settings service, non-normalizable string `defaultMode` values remain visible in the diagnostic chain instead of being silently normalized to a valid level.
 
 ## Upstream Mapping
 
@@ -98,9 +105,9 @@ The six hooks from upstream `hooks/` are consolidated into a single DSH Cordis p
 | `ponytail-state.js` | `src/ponytail-state.ts` (flag file I/O, session baseline manager, reload) |
 | `ponytail-activate.js` | `src/ponytail.ts` (`agent/created` hook) |
 | `ponytail-mode-tracker.js` | `src/ponytail-commands.ts` (`createCommandDispatcher`) |
-| `ponytail-subagent.js` | `src/ponytail.ts` (`agent/created`, `PONYTAIL_SUBAGENT_MATCHER`) |
+| `ponytail-subagent.js` | `src/ponytail.ts` (`agent/created`, `PONYTAIL_SUBAGENT_MATCHER`: comma-separated case-insensitive literals) |
 
-Prompts are injected via `systemPrompt.section('ponytail')` at `order: 50`, positioned neatly between `persona` (0) and tools (100). When switched to `off`, prompt rendering overhead is zero. Flags and configurations are scoped per profile directory, ensuring full multi-instance isolation.
+Prompts are injected via `systemPrompt.section('ponytail')` at `order: 50`, positioned neatly between the `persona` prefix (0) and the first tool section `TOOL_BASH` (1000). When switched to `off`, no prompt text is produced (zero tokens), but each turn still performs a lightweight state sync (reading the settings and the flag file). Flags and configurations are scoped per profile directory, ensuring full multi-instance isolation.
 
 ## Development
 
@@ -109,11 +116,16 @@ pnpm typecheck              # tsc --noEmit
 pnpm build                  # tsc into lib/, scripts/build-client.mjs generates lib/client.js
 node scripts/verify.mjs     # Static contract gates: artifacts, skills, zero tools, slots, locales
 node scripts/docs-verify.mjs # Documentation and version consistency gates
-node scripts/behavior.test.mjs  # Behavioral test suite passes
+pnpm test                   # Behavior suite plus the Node suites listed in package.json test
+node scripts/behavior.test.mjs  # Fast loop: behavior suite only
+node scripts/update-badges.mjs --check     # README badges match engines.dsh
+node scripts/pack-variant.mjs dsh-ponytail  # Variant pack smoke in a temp dir (no publish)
 
 dsh --profile <profile> --patch ./cordis.patch.yml --dump-config  # Verify patch parsing
-pnpm dsh web --patch ./cordis.patch.yml   # Hot reload dev runner
+dsh web --patch ./cordis.patch.yml   # Hot reload dev runner
 ```
+
+Platform-dependent tests declare their prerequisite through `node:test` and skip instead of failing (for example symlink-permission cases on Windows and POSIX permission-bit cases). A skip means the current environment did not exercise that case; it is not a pass.
 
 ## License
 
