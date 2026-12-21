@@ -29,7 +29,7 @@ carries the exact figure:
   Lines of code   no-skill  ████████████████████  100%
                   ponytail  ██▌·················    6–20%   ▼ 80–94%
   Cost            no-skill  ████████████████████  100%
-                  ponytail  █████▌··············   23–53%  ▼ 47–77%
+                  ponytail  █████▌··············   25–58%  ▼ 42–75%
   Speed           ponytail  ▸ 3–6× faster
 
   This repo:  /ponytail-debt  (shortcuts you deferred)

@@ -1,6 +1,6 @@
 {
   "name": "@wenaixi/dsh-ponytail",
-  "version": "5.6.13",
+  "version": "5.6.14",
   "description": "DeepSeek Harness plugin: DietrichGebert/ponytail lazy senior mode & 7-rung ladder port, 6 skills with bilingual descriptions & per-skill toggles, zero tools, zero-cache-miss | DeepSeek Harness 插件：DietrichGebert/ponytail 懒人 senior 模式与七阶梯子完美移植，6 个技能描述双语自由切换，各个技能自由开关，零 tool 注册，全场景零缓存破坏",
   "type": "module",
   "main": "lib/ponytail.js",
@@ -26,7 +26,7 @@
     "version:set": "node scripts/version.mjs",
     "version:bump": "node scripts/version.mjs",
     "prepublishOnly": "npm run build && npm run verify && npm test",
-    "test": "node scripts/behavior.test.mjs"
+    "test": "node scripts/behavior.test.mjs && node --test scripts/version.test.mjs scripts/verify-engine.test.mjs scripts/pack-variant.test.mjs scripts/pack-manifest.test.mjs scripts/exports.test.mjs scripts/update-badges.test.mjs scripts/workflow-publish.test.mjs"
   },
   "dsh": {
     "bundle": {
@@ -52,11 +52,12 @@
     "react": "^19.3.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/cordis": "~4.2.1",
     "@deepseek-ai/dsh-skill": "0.3.0-rc.4",
     "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.4",
-    "@deepseek-ai/schemastery": "~3.20.0",
-    "@types/node": "^22.0.0",
+    "@deepseek-ai/schemastery": "~3.20.1",
+    "@types/node": "^24.0.0",
+    "semver": "^7.8.6",
     "typescript": "^5.6.0"
   },
   "license": "MIT",
@@ -93,7 +94,7 @@
     "developer-tools"
   ],
   "engines": {
-    "node": ">=20",
+    "node": "^24.22.3 || >=26.13.1",
     "dsh": ">=0.3.0-0 <=0.3.99"
   },
   "publishConfig": {

@@ -176,20 +176,31 @@ export function renderPromptSection(
 
   // 提取会话目标（单一真源接缝，消除跨模块重复探针）
   const sessionId = resolveSessionId(context)
-
-  // 全局「关闭」必须对所有会话生效，包括之后才诞生的新会话。
-  //
-  // 会话基线是在会话诞生的那一刻锁定的（ADR-0012，为保护前缀缓存），而
-  // 新会话的基线来自当前全局模式。早先全局关闭时 current 为 null，基线被
-  // 兜底成 'full'——于是 `/ponytail default off` 之后新建的会话照旧拿到完整
-  // 梯子，「关闭」只对旧会话生效。这里在会话分支之前统一判一次，让关闭成为
-  // 真正的全局状态，而不是逐个会话各自为政。
+  const sessionState = sessionId && typeof state.getSession === 'function'
+    ? state.getSession(sessionId)
+    : undefined
   const globalMode = state.get()
+
+  // 已激活会话的基线优先于全局开关（ADR-0012）。
+  //
+  // 顶层 SystemPrompt 前缀在会话生命周期内必须逐字节恒定：全局关闭/重开只是
+  // 外部配置变动，只能经轮次尾部的 <system-reminder> 影响本会话，绝不能清空或
+  // 改写已锁定的基线，否则该断点之后的全部历史缓存立刻失效。
+  // 早先这里先判全局 off 再进会话分支，实测把已锁定基线的 5224 字符前缀清成 0，
+  // 也与会话内 /ponytail off 保留前缀的语义不一致。
+  if (sessionState && sessionState.activated !== false) {
+    const baseMode = sessionState.baselineMode
+    if (!baseMode || baseMode === 'off') return ''
+    return render(skillDir, baseMode)
+  }
+
+  // 全局「关闭」对无会话与未激活占位条目（off 期间诞生的新会话）生效：
+  // 占位条目的基线只是兜底值、尚未锁定，关闭期间不得注入梯子。
   if (!globalMode || globalMode === 'off') return ''
 
-  if (sessionId && typeof state.getSession === 'function') {
-    // 具名会话：锁定初始基线 baselineMode，绝不随切档变动，100% 保护会话前缀缓存（ADR-0012）
-    const sessionState = state.getSession(sessionId)
+  if (sessionState) {
+    // 未激活占位在开启态仍按占位基线渲染（旧行为）；真正激活由
+    // consumeSessionTransition 在首次发射时完成。
     const baseMode = sessionState.baselineMode
     if (!baseMode || baseMode === 'off') return ''
     return render(skillDir, baseMode)

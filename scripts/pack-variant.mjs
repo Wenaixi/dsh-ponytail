@@ -1,11 +1,12 @@
 /**
- * 双包名变体打包：以同一份源码生成另一个包名的 npm tarball。
+ * 包名变体打包：以同一份源码在临时目录生成指定包名的 npm tarball。
  *
- * 背景：本仓库同时维护 scoped 包名与无 scope 包名，两者内容一致、版本同号。
+ * 当前仓库只维护/发布 scoped `@wenaixi/dsh-ponytail`；本脚本作为未来所有权变更后的
+ * 无 scope 变体能力与 CI smoke 保留，不表示当前双包名发布。
  * 直接复制 package.json 会漂移，所以在临时目录里完整重建产物，工作树保持干净。
  *
  * 用法：node scripts/pack-variant.mjs <目标包名>
- * 产物：<临时目录>/<包名>-<版本>.tgz，脚本末行打印绝对路径。
+ * 产物：临时目录里的 tarball，仅在本次运行内自检；脚本退出时连同暂存目录一并清理。
  *
  * 关键约束（源码实证 @deepseek-ai/dsh-app-boot）：
  * - cordis.patch.yml 的 name 必须等于安装后的包名，否则 resolveBundleDir 抛错；
@@ -18,9 +19,11 @@
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
+
+import { createVariantOutputDir, extractRuntimeIds, runtimeIdMatches } from './pack-variant-ids.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const targetName = process.argv[2]
@@ -32,13 +35,23 @@ if (typeof targetName !== 'string' || targetName.length === 0) {
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const sourceName = manifest.name
 const version = manifest.version
+// 版本号会被拼进 shell 命令行（Windows 下 npm 是 npm.cmd，shell:true 才能解析），
+// 只允许 SemVer 合法字符；含 & | $() 等元字符时直接拒绝，不让它进入命令行。
+if (typeof version !== 'string' || !/^[0-9A-Za-z.+-]+$/.test(version)) {
+  console.error(`[pack-variant] 版本号含不安全字符，拒绝拼入命令行：${String(version)}`)
+  process.exit(2)
+}
 if (targetName === sourceName) {
   console.error('[pack-variant] 目标包名与当前包名相同，变体打包无意义')
   process.exit(2)
 }
 
 const staged = mkdtempSync(join(tmpdir(), 'dsh-variant-'))
-const cleanup = () => rmSync(staged, { recursive: true, force: true })
+let outDir = null
+const cleanup = () => {
+  rmSync(staged, { recursive: true, force: true })
+  if (outDir !== null) rmSync(outDir, { recursive: true, force: true })
+}
 process.on('exit', cleanup)
 
 function stagePath(relative) {
@@ -51,7 +64,7 @@ function stagePath(relative) {
 }
 
 // 目录清单取自 package.json files，外加构建必需项
-const always = ['package.json', 'cordis.patch.yml', 'LICENSE', 'README.md', 'CHANGELOG.md', 'tsconfig.build.json', 'tsconfig.json']
+const always = ['package.json', 'cordis.patch.yml', 'LICENSE', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'tsconfig.build.json', 'tsconfig.json']
 for (const entry of [...(manifest.files ?? []), ...always]) {
   stagePath(entry.replace(/\/$/, ''))
 }
@@ -79,26 +92,41 @@ if (nextPatch === patch) {
 }
 writeFileSync(patchPath, nextPatch)
 
+// 2b) 改写 staged README 的包名引用：徽章与安装命令必须指向变体自己的包名，
+//     否则用户照 README 会装到另一个包。URL 编码形式（徽章里的 %2F / %40）一并替换；
+//     只改临时目录里的副本，仓库 README 保持原样。
+const nameVariants = [
+  [sourceName.replace('/', '%2F'), targetName.replace('/', '%2F')],
+  [sourceName.replace('@', '%40'), targetName.replace('@', '%40')],
+  [encodeURIComponent(sourceName), encodeURIComponent(targetName)],
+  [sourceName, targetName],
+]
+for (const file of ['README.md', 'README.zh-CN.md']) {
+  const readmePath = join(staged, file)
+  if (!existsSync(readmePath)) continue
+  let text = readFileSync(readmePath, 'utf8')
+  for (const [from, to] of nameVariants) text = text.split(from).join(to)
+  writeFileSync(readmePath, text)
+}
+
 // 3) 在临时目录完整重建（tsc 编译 src/*.ts，再生成客户端产物）
 execFileSync('node', [join(staged, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'tsconfig.build.json'], { cwd: staged, stdio: 'inherit' })
 execFileSync(process.execPath, [join(staged, 'scripts', 'build-client.mjs')], { cwd: staged, stdio: 'inherit' })
 
 // 4) 自检：功能性位置必须等于目标包名。
 // 客户端产物有三处参与运行时寻址：loader id、RPC package、插槽 key。
-// 其余行首 id 是 UI 元素标识，与包名无关，不能误判。
+// 提取器锚定结构而非「第一个 key:」，否则会命中 React 列表键 key: "panel-"。
 const artifact = readFileSync(join(staged, 'lib', 'client.js'), 'utf8')
-const loaderId = artifact.match(/__ModuleLoader__\.load\(\{[^}]*?\bid:\s*(['"])(.*?)\1/)?.[2]
-const rpcPackage = artifact.match(/package:\s*(['"])(.*?)\1/)?.[2]
-const slotKey = artifact.match(/key:\s*(['"])(.*?)\1/)?.[2]
+const { loaderId, rpcPackage, slotKey } = extractRuntimeIds(artifact)
 const runtimeIds = [loaderId, rpcPackage, slotKey].filter((value) => typeof value === 'string')
 if (runtimeIds.length !== 3) {
   console.error(`[pack-variant] FAIL: 运行时包名定位不完整（loader=${loaderId}，rpc=${rpcPackage}，slot=${slotKey}）`)
   process.exit(1)
 }
 for (const value of runtimeIds) {
-  // RPC 描述符与类型符号带 # 后缀，前缀必须是目标包名
-  if (!value.startsWith(targetName)) {
-    console.error(`[pack-variant] FAIL: 运行时包名为 ${value}，应以 ${targetName} 开头`)
+  // 三处运行时标识都是完整包名，必须与目标包名全等，不接受前缀/后缀变体。
+  if (!runtimeIdMatches(value, targetName)) {
+    console.error(`[pack-variant] FAIL: 运行时包名为 ${value}，应完整等于 ${targetName}`)
     process.exit(1)
   }
 }
@@ -106,16 +134,43 @@ if (readFileSync(patchPath, 'utf8').includes(sourceName)) {
   console.error('[pack-variant] FAIL: cordis.patch.yml 仍含源包名')
   process.exit(1)
 }
+// README 同样是随包文档：变体的徽章与安装命令不得再把用户引向源包名（含 URL 编码形式）。
+for (const file of ['README.md', 'README.zh-CN.md']) {
+  const readmePath = join(staged, file)
+  if (!existsSync(readmePath)) continue
+  const text = readFileSync(readmePath, 'utf8')
+  for (const [from] of nameVariants) {
+    if (text.includes(from)) {
+      console.error(`[pack-variant] FAIL: ${file} 仍含源包名 ${from}`)
+      process.exit(1)
+    }
+  }
+}
 
-// 5) 打包到临时目录，打印绝对路径供 CI 取用。
+// 5) 打包并在退出前自检 tarball 内容：包名与随包文档必须真的进包。
 // Windows 下 npm 是 npm.cmd，execFileSync 直接调会 ENOENT，因此走 shell 解析。
-const outDir = join(staged, '..', `dsh-variant-out-${version}`)
-mkdirSync(outDir, { recursive: true })
-const packed = execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', outDir], { cwd: staged, encoding: 'utf8', shell: true }).trim().split('\n').pop()
-const tarball = join(outDir, packed)
+// shell:true 时 Node 只按空格拼接参数，绝对路径里的 & | $() 会被 shell 重新解释，
+// 所以命令行传相对 cwd(staged) 的路径（npm 相对 cwd 解析），绝对路径只留在脚本内部。
+outDir = createVariantOutputDir(version)
+// 输出目录与 staged 都在同一 tmpdir 下：只把安全的相对路径交给 shell 解析。
+const packDestination = relative(staged, outDir)
+const packJson = execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', packDestination], { cwd: staged, encoding: 'utf8', shell: true })
+const [packedMeta] = JSON.parse(packJson)
+const tarball = join(outDir, packedMeta.filename)
 if (!existsSync(tarball)) {
   console.error('[pack-variant] FAIL: tarball 未生成')
   process.exit(1)
 }
+if (packedMeta.name !== targetName) {
+  console.error(`[pack-variant] FAIL: tarball 内包名为 ${packedMeta.name}，应为 ${targetName}`)
+  process.exit(1)
+}
+const packedPaths = (packedMeta.files ?? []).map((entry) => (typeof entry === 'string' ? entry : entry.path))
+for (const required of ['package.json', 'README.zh-CN.md']) {
+  if (!packedPaths.includes(required)) {
+    console.error(`[pack-variant] FAIL: tarball 缺少 ${required}`)
+    process.exit(1)
+  }
+}
 
-console.log(tarball)
+console.log(`[pack-variant] OK: ${packedMeta.filename}（name=${packedMeta.name}，含 README.zh-CN.md）`)

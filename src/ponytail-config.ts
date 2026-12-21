@@ -37,7 +37,9 @@ export function normalizeMode(mode: string): RuntimeMode | null {
 }
 
 
-// 仅白名单路径字符，避免注入 shell 元字符
+// 诊断提示：仅白名单路径字符，不构成 shell 注入防护
+// （白名单允许空格与连字符，`foo -rf /` 也通过；本函数无任何执行点，
+// 只用于在日志里提示路径含非常规字符）
 export function isShellSafe(p: string): boolean {
   return typeof p === 'string' && /^[A-Za-z0-9 _.\-:/\\~]+$/.test(p)
 }
@@ -159,7 +161,7 @@ export interface VolatileRef<T> {
  * 插件配置（entry 与 skill provider 共享，避免 ponytail-skills 反向导入 entry 造成循环依赖）
  * 默认值写 schema（Schemastery），review 不可作默认（#377）
  *
- * 迁移到官方配置组合后，两个可持久化字段声明为 volatile：解析结果是 VolatileRef 而非裸值，
+ * 迁移到官方配置组合后，可持久化字段声明为 volatile：解析结果是 VolatileRef 而非裸值，
  * 读侧一律经 readVolatile()。未配置时引用内部是 undefined（不是缺字段），让位 resolvePriority。
  */
 export interface PonytailConfig {
@@ -187,11 +189,16 @@ export type SkillLangSetting = 'zh' | 'en' | 'auto'
 /**
  * 配置值归一：undefined/非法 → 'auto'（未配置，由调用方决定跟随宿主或兜底 zh），
  * zh/en 原样。纯函数，零 I/O；宿主语言对齐逻辑在 ponytail.ts（本模块不读任何服务）。
+ *
+ * 入参既可能是裸值也可能是 volatile 引用（类型就是这么声明的），因此必须先经
+ * readVolatile 解包：引用对象既不是 'zh' 也不是 'en'，不解包就会被静默判成 'auto'，
+ * 让「显式锁定英文」在下一个按类型直接传引用的调用者手里变成「跟随宿主」。
  */
 export function resolveSkillLang(
   raw: VolatileRef<'zh' | 'en'> | 'zh' | 'en' | undefined,
 ): SkillLangSetting {
-  return raw === 'en' ? 'en' : raw === 'zh' ? 'zh' : 'auto'
+  const value = readVolatile(raw)
+  return value === 'en' ? 'en' : value === 'zh' ? 'zh' : 'auto'
 }
 
 /**

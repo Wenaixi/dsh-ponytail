@@ -15,15 +15,35 @@ jobs:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
+      - name: Dispatch must run on the release tag commit
+        # workflow_dispatch 可在任意分支触发；若 package.json 已 bump 但还没打 tag，
+        # 下面两条以 refs/tags/v 为条件的校验会被整体跳过，直接发布并在当前提交上
+        # 创建 v<version> 标签与 Release。这里在发布前把 dispatch 锚定到已存在的 tag，
+        # 保留 dispatch 只是为了在已存在的 tag 上补建 Release。
+        if: github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          # checkout 默认 --no-tags，先取回远端 tag 才能解析 v$VERSION。
+          git fetch --tags --force origin
+          if ! TAG_COMMIT=$(git rev-parse --verify "v$VERSION^{commit}" 2>/dev/null); then
+            echo "::error::v$VERSION 不存在，先打 tag 再发布"
+            exit 1
+          fi
+          if [ "$TAG_COMMIT" != "$GITHUB_SHA" ]; then
+            echo "::error::dispatch 的提交 $GITHUB_SHA 不是 tag v$VERSION 指向的提交 $TAG_COMMIT；请改在 tag 上 dispatch"
+            exit 1
+          fi
+          echo "dispatch 已锚定 tag v$VERSION（$TAG_COMMIT）"
+
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
 
@@ -36,41 +56,107 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Committed artifacts match the build
+        # 与 ci.yml 同一判据：tag 指向的提交若带着陈旧 lib/，打出来的包就是旧代码。
+        # --intent-to-add 让未跟踪的 lib 新文件也进入 diff（git diff 默认看不见它们）。
+        run: git add --intent-to-add lib && git diff --exit-code --ignore-cr-at-eol -- lib ':!lib/*.map'
+
       - name: Verify (6 skills, no tool registration)
         run: pnpm verify
 
+      - name: Docs verify (version policy consistency)
+        run: pnpm docs:verify
+
+      - name: Badge consistency (README vs engines.dsh)
+        run: node scripts/update-badges.mjs --check
+
       - name: Behavior tests
         run: pnpm test
+
+      - name: Assert tag matches package.json version
+        # tag 与 package.json 版本不一致时，npm 会因「已发布」跳过、Release 会因旧 tag
+        # 已存在而跳过，workflow 全绿却什么都没发。这里先失败，避免静默成功。
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::tag $GITHUB_REF_NAME 与 package.json 版本 v$VERSION 不一致"
+            exit 1
+          fi
 
       - name: Publish to npm
         id: publish
         # NPM_TOKEN（granular bypass 2FA）与 --provenance 不兼容：
         # --provenance 只能走 OIDC Trusted Publisher，用 token 时必须去掉该参数，否则 npm 返回 404
+        # token 只经 env 传入脚本，绝不在 run 脚本里直接内插 secret：
+        # GitHub 在 shell 解析前做文本替换，token 含引号、反引号、$ 或换行时会改写脚本。
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          # 判据：先看 npm view 的退出码。原实现用 grep 匹配 versions 输出，
-          # npm view 失败时的错误文本同样可能命中，导致误判为已发布而跳过。
-          PUBLISHED=""
-          if LIST_JSON=$(npm view @wenaixi/dsh-ponytail versions --json 2>/dev/null); then
-            PUBLISHED=$(printf '%s' "$LIST_JSON" | node -e "
-              let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{
-                try{const v=JSON.parse(s);process.stdout.write(Array.isArray(v)?v[v.length-1]:'')}catch{}
-              })")
-          fi
-          if [ "$PUBLISHED" = "$VERSION" ]; then
+          # 精确查询当前版本，而不是看 versions 数组末项：重跑旧 tag 或 dispatch 旧版本时
+          # 末项是更新的版本，会被误判为未发布，随后 npm 以 E403/EPUBLISHCONFLICT 失败，
+          # 后面的 Release 补建步骤也永远不执行。
+          # 只有查询成功且版本存在才跳过；npm view 失败仍按未发布继续（与现状一致）。
+          if npm view "@wenaixi/dsh-ponytail@$VERSION" version >/dev/null 2>&1; then
             echo "Version $VERSION already published, skipping"
             echo "skipped=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ -n "${{ secrets.NPM_TOKEN }}" ]; then
+          if [ -n "$NODE_AUTH_TOKEN" ]; then
             echo "Publishing with NPM_TOKEN (without --provenance)"
-            echo "//registry.npmjs.org/:_authToken=${{ secrets.NPM_TOKEN }}" > ~/.npmrc
-            echo "//registry.npmjs.org/:_authToken=${{ secrets.NPM_TOKEN }}" > "$NPM_CONFIG_USERCONFIG" 2>/dev/null || true
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NODE_AUTH_TOKEN" > ~/.npmrc
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NODE_AUTH_TOKEN" > "$NPM_CONFIG_USERCONFIG"
             npm publish --access public
           else
             echo "Publishing with OIDC Trusted Publisher (--provenance)"
             npm publish --provenance --access public
           fi
+
+      - name: Verify published gitHead matches the tag commit
+        # npm 包上的 gitHead 是发布那一刻的提交快照，永久不可变。若发布后又 rebase 或
+        # 重打了 tag，tag 指向新提交而 npm 停在旧提交：树相同只是提交对象不同（记录例外
+        # 并继续），树不同则线上包根本不是 tag 里的代码。这里只审计，绝不移动已发布的 tag。
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          # actions/checkout 默认 --no-tags，先取回 tag 才能解析 v$VERSION。
+          git fetch --tags --force origin
+          TAG_COMMIT=$(git rev-parse "v$VERSION^{commit}")
+          NPM_GITHEAD=""
+          # 刚发布时 registry 索引可能滞后，重试读 gitHead（最多 6 次、间隔 10 秒）。
+          for attempt in 1 2 3 4 5 6; do
+            NPM_GITHEAD=$(npm view "@wenaixi/dsh-ponytail@$VERSION" gitHead 2>/dev/null || true)
+            if [ -n "$NPM_GITHEAD" ]; then break; fi
+            echo "gitHead 暂不可读（registry 索引延迟？），10 秒后重试（$attempt/6）"
+            sleep 10
+          done
+          if [ -z "$NPM_GITHEAD" ]; then
+            echo "::error::无法从 npm 读取 @wenaixi/dsh-ponytail@$VERSION 的 gitHead"
+            exit 1
+          fi
+          if [ "$NPM_GITHEAD" = "$TAG_COMMIT" ]; then
+            echo "gitHead 与 tag 一致：$TAG_COMMIT"
+            exit 0
+          fi
+          # npm 侧提交可能不在浅检出里，按 SHA 取回（GitHub 支持任意 SHA 取回，5.6.13 的 2f50bae 实测可取）。
+          if ! git cat-file -e "$NPM_GITHEAD^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$NPM_GITHEAD" || true
+          fi
+          if ! git cat-file -e "$NPM_GITHEAD^{tree}" 2>/dev/null; then
+            echo "::error::本地取不到 npm gitHead $NPM_GITHEAD，无法比对树；请人工确认后处理"
+            exit 1
+          fi
+          NPM_TREE=$(git rev-parse "$NPM_GITHEAD^{tree}")
+          TAG_TREE=$(git rev-parse "$TAG_COMMIT^{tree}")
+          echo "npm gitHead: $NPM_GITHEAD (tree $NPM_TREE)"
+          echo "tag v$VERSION: $TAG_COMMIT (tree $TAG_TREE)"
+          if [ "$NPM_TREE" = "$TAG_TREE" ]; then
+            echo "::warning::gitHead 与 tag 指向不同提交但树相同（同树不同提交），记录例外并继续"
+            exit 0
+          fi
+          echo "::error::gitHead 与 tag v$VERSION 的树不同：线上包不是 tag 里的代码，禁止创建 Release"
+          exit 1
 
       - name: Resolve release tag
         id: tag
@@ -97,7 +183,7 @@ jobs:
 
       - name: Create GitHub Release
         if: steps.release.outputs.exists != 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           generate_release_notes: false
@@ -105,7 +191,6 @@ jobs:
             完整更新内容见 [CHANGELOG.md](https://github.com/Wenaixi/dsh-ponytail/blob/${{ steps.tag.outputs.name }}/CHANGELOG.md)
 
             Local version: ${{ steps.tag.outputs.name }}
-            Upstream reference: DietrichGebert/ponytail 4.10.3 (reference snapshot)
-            DSH 适配：零 tool 注册，常驻梯子七阶 + 6 个中文原生技能
+            DSH 适配：零 tool 注册，常驻梯子七阶 + 6 个原生技能（描述中英双语，正文英文原文）
 
             Tag: `${{ steps.tag.outputs.name }}`

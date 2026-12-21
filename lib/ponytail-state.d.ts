@@ -28,8 +28,12 @@ export interface PonytailStorage {
     clear(): boolean | void;
     /** 可选：读取会话状态持久化映射（解耦物理磁盘，支持测试纯内存隔离） */
     readSessions?(): Record<string, SessionModeState>;
-    /** 可选：写入会话状态持久化映射（解耦物理磁盘，支持测试纯内存隔离） */
-    writeSessions?(sessions: Record<string, SessionModeState>): void;
+    /**
+     * 可选：写入会话状态持久化映射（解耦物理磁盘，支持测试纯内存隔离）。
+     * 返回 false 表示落盘失败（磁盘满、权限不足、目标被占用）；返回 true / undefined
+     * 视为成功（旧适配器没有返回值）。调用方必须看返回值，不能把失败当成已落盘。
+     */
+    writeSessions?(sessions: Record<string, SessionModeState>): boolean | void;
 }
 export interface PonytailStateOptions {
     /** 可选注入的存储适配器；缺省时使用内联的 DSH 配置目录磁盘实现（flag 存取已并入本模块） */
@@ -45,6 +49,15 @@ export interface PonytailStateOptions {
     sink?: PonytailConfigSink;
     /** profile 目录路径（由宿主 profileContext.dir 传入，用于会话状态持久化） */
     profileDir?: string;
+    /**
+     * 禁用技能名单的统一读源。缺省直读 sink。
+     *
+     * 为什么需要它：可持久化配置有两个入口——settings 投影 / config.json（sink），
+     * 以及 profile 补丁里的 volatile 字段（Config.disabledSkills）。文件回退通道下
+     * 两者可能各有一份值，只读 sink 会让补丁里声明的禁用项被静默忽略。
+     * apply() 传入两者的合并结果；本模块只负责「向一个读源要名单」。
+     */
+    readDisabled?: () => string[];
 }
 export interface SessionModeState {
     sessionId: string;
@@ -52,6 +65,7 @@ export interface SessionModeState {
     effectiveMode: string | null;
     lastEmittedMode: string | null;
     explicitlySet?: boolean;
+    activated?: boolean;
 }
 /** 会话状态跃迁消费结果（深模块原子事务，消除两步时序外泄） */
 export interface SessionTransitionResult {
@@ -93,7 +107,9 @@ export interface PonytailState {
         rebaseBaseline?: boolean;
     }): void;
 }
-export declare function createDiskStorage(profileDir?: string): PonytailStorage;
+export declare function createDiskStorage(profileDir?: string, logger?: {
+    warn(msg: string): void;
+}): PonytailStorage;
 /** 纯内存存储适配器（用于单测与沙箱隔离，物理零磁盘触碰） */
 export declare function createMemoryStorage(initialMode?: string | null): PonytailStorage;
 export declare function createPonytailState(options?: PonytailStateOptions): PonytailState;

@@ -19,7 +19,7 @@
   *Avoid (严禁混用)*: Decision Tree, Lazy Rules, Priority List, Steps
 
 - **State Duality（状态对偶性）**:
-  内存态（`currentMode`）与物理 flag 文件（DSH 配置目录下 `.ponytail-active`）在常驻进程生命周期内的同步配对机制。通过 `syncFromFile()` 纠偏与 `syncToFile()` 镜像落盘。
+  内存态（`currentMode`）与物理 flag 文件（DSH 配置目录下 `.ponytail-active`）在常驻进程生命周期内的同步配对机制。通过 `syncFromFile()` 纠偏与 `syncToFile()` 镜像落盘；全局关闭期间新建会话先落盘 `activated: false` 占位，首次非关闭激活时按有效档锁定基线。
   *Avoid (严禁混用)*: State Cache, Dual Storage, File Sync, Shadow State
 
 - **Deactivation Phrase（失活短句）**:
@@ -35,7 +35,7 @@
   *Avoid (严禁混用)*: Mode Change Detector, Manual Emit Flag, Two-step Switch
 
 - **CardController（双面客户端领域控制器）**:
-  客户端纯 JS 领域控制器深模块，封装所有档位计算、诊断灯映射与原子 `mutate` ops 拍平，无 DOM 依赖，支持纯 Node 环境脱机单测。
+  客户端纯 JS 领域控制器深模块，封装所有档位计算、重置确认的基座档位（`getResetLevel`）、诊断灯映射与原子 `mutate` ops 拍平，无 DOM 依赖，支持纯 Node 环境脱机单测。
   *Avoid (严禁混用)*: UI Helper, Form Hook, View State, Client Logic
 
 - **Config Resilience & Self-Healing Engine（配置韧性与自愈防御系统）**:
@@ -49,11 +49,11 @@
 ### 1.2 安全与容灾 (Security & Resilience)
 
 - **Shell Safe Path（Shell 安全路径）**:
-  严格符合安全字符白名单（`^[A-Za-z0-9 _.\-:/\\~]+$`）的文件系统路径，确保免受 Shell 元字符注入风险。
+  严格符合安全字符白名单（`^[A-Za-z0-9 _.\-:/\\~]+$`）的文件系统路径。它只是诊断提示：仅白名单路径字符，不构成 shell 注入防护（白名单允许空格与连字符，且本插件不在 shell 里拼接路径）。名称沿用历史术语。
   *Avoid (严禁混用)*: Clean Path, Sanitized Path, Valid Path, Safe String
 
 - **Fallback Instructions（容灾提示词）**:
-  当动态读取、解析或裁剪技能提示词发生不可恢复的磁盘 I/O 异常时，输出的高质量内置中文硬编码应急提示词。
+  当动态读取、解析或裁剪技能提示词发生不可恢复的磁盘 I/O 异常时，由 `getFallbackInstructions` 输出的高质量内置英文兜底提示词。
   *Avoid (严禁混用)*: Default Prompt, Backup Instructions, Hardcoded Prompt, Error Prompt
 
 ### 1.3 架构流转管道 (Architectural Pipelines)
@@ -75,20 +75,22 @@
   *Avoid (严禁混用)*: Card Meta, 卡片元信息, Manifest Display, Badge Config
 
 - **Skill Meta Single Source（技能元数据单一真源）**:
-  技能的名称与描述一律以 `skills/*/SKILL.md` frontmatter 为唯一真源；宿侧 `readSkillMeta` 实时读取（读不到回退 `FALLBACK_SKILL_META`），客户端构建期提取内嵌。任何模块不得再硬编码技能描述（verify 反向断言锁死）。
+  `skills/*/SKILL.md` 的 frontmatter 只做存在性校验与最后兜底；短描述的真源是 `skills/descriptions.{zh,en}.json`（`src/ponytail-skills.ts` 统一加载；单项缺失或整份不可读时逐项回退当前语言 `FALLBACK_DESCRIPTION`，再由 frontmatter 兜底）。客户端在运行时经 `ctx.remote.ponytail.snapshot()` 取描述，构建期只提取技能 id 列表（`scripts/build-client.mjs` 的 `extractSkillIds` / `SKILL_IDS_BUILD`，其值经模板里的 `SKILL_IDS` 注入客户端）。任何模块不得再硬编码技能描述（verify 反向断言锁死）。
   *Avoid (严禁混用)*: Skill Catalog, Meta Copy, 技能清单、描述摘要
 
 - **Official Config Channels（官方配置通道）**:
-  可持久化字段（`defaultMode`、`disabledSkills`）声明为 `Config` 的 `.volatile()` 字段，宿主
+  可持久化字段（`defaultMode`、`disabledSkills`、`skillDescriptionLang`）声明为 `Config` 的 `.volatile()` 字段，宿主
   `settings` 服务把它们投影成官方表单（`volatileForm`），写入经 `ctx.settings.mutate(ns, ops, revision)`
   落到 Profile 补丁；只读推导值（当前生效等级、三级优先级诊断链）经 `TypertRemoteService` 命名空间
-  `ponytail` 下发。宿主没有装配 settings 的组合（无 Profile 上下文）回退 profile 内 `config.json` 文件通道，该文件不参与优先级链。
+  `ponytail` 下发。宿主没有装配 settings 的组合（无 Profile 上下文）回退 profile 内 `config.json` 文件通道，此时它在 patch 级作为回退来源参与优先级链（有 settings 通道时它不参与）。
+  配置读写随 `settings` 服务实例生命周期重新绑定，旧实例迟到的拒绝回执不告警、不改写状态；`PONYTAIL_DEFAULT_MODE` 仅在 `apply` 捕获一次，运行期修改或删除需重载或重启。
   插件不再注册任何 HTTP 端点，也不再注入 `webServer`。
   *Avoid (严禁混用)*: Web Route Handler, Config API, 路由回调, 自制 HTTP 端点
 
 - **Client Locale Dict（客户端双语字典）**:
   面板文案经官方 `ctx.locale.register('ponytail', {zh, en})` + `bind` 提供，字典真源在 `locale/*.json`；
-  技能说明保持中文不翻译（用户边界）。诊断链 label/problem 在客户端按 level 查字典覆盖。
+  技能描述为中英双语，按 `skillDescriptionLang`（显式 zh/en）或宿主 locale（auto）选择，技能正文为上游英文原文。
+  诊断链 label/problem 在客户端按 level 查字典覆盖。
   *Avoid (严禁混用)*: i18n System, 国际化框架、前端文案表
 
 - **Waterfall Middleware Boundary（流水线中间件边界）**:
@@ -101,21 +103,21 @@
 
 | 模块文件 | 架构职责 | 接口深度 (Interface Depth) | 信息隐藏 (Information Hiding) |
 |---|---|---|---|
-| `ponytail-commands.ts` | 轮次生命周期协作者与指令分发 | `createTurnCoordinator`, `createCommandDispatcher`, `resolveSessionId` | 轮次拦截 waterfall 穿透、增量通知构造与原地替换、全句失活、统一会话提取 |
+| `ponytail-commands.ts` | 轮次生命周期协作者与指令分发 | `createTurnCoordinator`, `createCommandDispatcher`（重导出 `resolveSessionId`） | 轮次拦截 waterfall 穿透、增量通知构造与原地替换、全句失活、未确认提醒回执与有界待确认状态 |
 | `ponytail-instructions.ts` | 提示词裁剪与渲染单一出口 | `renderPromptSection`, `render`, `renderModeUpdate` | 会话基线锁定直读、增量系统提醒通知构造、Markdown 裁剪、review 短路 |
-| `ponytail-state.ts` | 状态机管理与多会话隔离 | `createPonytailState`, `createDiskStorage`, `createMemoryStorage` | Flag 文件同步、双向纠偏、多会话基线锁定与增量追踪、状态跃迁原子事务消费、存储虚拟化 |
-| `ponytail-skills.ts` | 技能发现与元数据单一真源 | `PonytailProvider`, `readSkillMeta`, `readSkillDescriptions` | 技能发现、Frontmatter 校验、多语言短描述单一真源、物理隐藏过滤 |
-| `ponytail-config.ts` | 配置 Schema 与路径常量声明 | `Config`, `readVolatile`, `resolveDshHome`, `normalizeMode` | 纯无状态路径解析、枚举类型归一化、volatile 引用解包、向后兼容接缝薄委托 |
+| `ponytail-state.ts` | 状态机管理与多会话隔离 | `createPonytailState`, `createDiskStorage`, `createMemoryStorage` | Flag 文件同步、双向纠偏、多会话基线锁定与增量追踪、off 占位首次激活与跨实例恢复、状态跃迁原子事务消费、存储虚拟化 |
+| `ponytail-skills.ts` | 技能发现与元数据单一真源 | `PonytailProvider`, `readSkillMeta`, `readSkillDescriptions` | 技能发现、Frontmatter 校验、多语言短描述单一真源、逐项回退与物理隐藏过滤 |
+| `ponytail-config.ts` | 配置类型、路径解析与模式归一 | `PonytailConfig`, `readVolatile`, `resolveDshHome`, `normalizeMode`, `resolveSessionId` | 纯无状态路径解析、枚举类型归一化、volatile 引用解包、统一会话提取、向后兼容接缝薄委托 |
 | `ponytail-settings.ts` | 可持久化配置的读写深模块与自愈引擎 | `PonytailConfigSink`, `createSettingsSink`, `createFileSink`, `salvageConfig`, `safeAtomicWriteFile` | settings 通道与文件回退通道选择、config.json 物理读写、字段级 merge、崩溃安全原子写盘、破损现场留样备份与自愈重写 |
 | `ponytail-priority.ts` | 优先级诊断纯函数 | `resolvePriority` | 三级诊断链组装、状态语义（hit/shadowed/problem） |
-| `ponytail-remote.ts` | 只读推导值的跨端下发 | `PonytailRemote` (TypertRemoteService), `readSkillMeta` | 命名空间与端点声明、技能 frontmatter 元数据读取 |
-| `ponytail.ts` | Cordis 插件生命周期编排 | `apply` | Waterfall 中间件流转、agent/created 钩子、section 注入、`loader/volatile-update` 收敛 |
+| `ponytail-remote.ts` | 只读推导值的跨端下发 | `PonytailRemote` (TypertRemoteService), `readSkillMeta` | 命名空间与端点声明、技能元数据读取（委托技能深模块） |
+| `ponytail.ts` | Cordis 插件生命周期编排 | `apply`, `Config` | Waterfall 中间件流转、agent/created 钩子、section 注入、`loader/volatile-update` 收敛 |
 
 ---
 
 ## 3. 核心设计不变性 (Invariants)
 
-1. **零 Tool 注册**：纯靠 SystemPrompt 梯子引导与 6 个中文 Skill 运作，严禁在 `ctx.tools` 注册任何 Tool（见 `docs/adr/0002`）；
+1. **零 Tool 注册**：纯靠 SystemPrompt 梯子引导与 6 个原生 Skill 运作（技能描述双语、正文为上游英文原文），严禁在 `ctx.tools` 注册任何 Tool（见 `docs/adr/0002`）；
 2. **模型可见可重建**：提示词必须且只能通过 `ctx.systemPrompt.section('ponytail')` 注入；
 3. **无状态直读**：系统提示词坚持按需同步读盘（耗时仅 0.22ms），杜绝过早内存缓存导致的热重载失效（见 `docs/adr/0003`）；
 4. **DSH 单一宿主运行时**：不识别任何外部宿主（Copilot / Codex / Qoder / Claude Code / Cursor）。配置与 flag 持久化于 **profile 目录** `profiles/<name>/ponytail/`，取不到 profile 目录时退回 DSH 用户数据根 `$DSH_HOME/ponytail`（见 `docs/adr/0001`、`0004`、`0005`、`0009`）；
@@ -124,6 +126,7 @@
 7. **Schema 不给默认值**：`Config.defaultMode` 刻意不带 `.default()`，否则 Cordis 校验会把缺省 fill 成显式配置，补丁里的「配过」与「没配过」将不可区分，诊断面板随之说谎；
 8. **无自制端点**：插件不注册任何 HTTP 路由、不注入 `webServer`。可持久化字段只经官方 settings 通道读写，只读推导值只经 Typert 通道下发（verify 反向断言锁死）；
 9. **只读推导值不入配置**：优先级诊断链与当前生效等级由三层运行时合并得出，落盘会让过期值遮蔽新值（如 `env` 只有进程重启才变）。改配置层的推理必须回到本条重估。
+10. **首次激活与提醒确认**：全局关闭期间新建会话只落未激活占位，首次非关闭激活（包括跨状态实例从磁盘恢复）按有效档锁定基线；模式提醒只在宿主确认写入会话历史后提交已发射标记，取消或未落盘时在同 id 重试或下一轮补发；待确认状态按会话有界维护，不随会话数无限增长。
 
 ### 3.1 优先级诊断链（Priority Chain）
 
@@ -137,9 +140,9 @@
 
 每一项带 `label` / `location` / `value` / `hit` / `shadowed` / `problem`，UI 渲染为四种状态：生效中（success）、被覆盖（warning）、未设置（quiet）、值非法或文件损坏（danger）。
 
-> **唯一真源（ADR-0006，链形由 ADR-0009 降为三级）**：`resolvePriority().effective` 同时是 apply 的 initialMode 与远程快照 `snapshot().priority.effective` 的取值来源；`patchMode` 每次求值实时读取 volatile 引用（官方表单改动后立刻反映，不缓存启动快照）；客户端面板的 label/problem 展示按 level 查双语字典覆盖。
+> **唯一真源（ADR-0006，链形由 ADR-0009 降为三级）**：`resolvePriority().effective` 同时是 apply 的 initialMode 与远程快照 `snapshot().priority.effective` 的取值来源；`envRaw` 在 `apply` 捕获一次，运行期修改或删除 `PONYTAIL_DEFAULT_MODE` 需重载或重启；`patchMode` 每次求值实时读取 volatile 引用（官方表单改动后立刻反映，不缓存启动快照）；客户端面板的 label/problem 展示按 level 查双语字典覆盖。
 
-> `config.json` 层已退役：可持久化配置迁入 profile 补丁后，它只在无 settings 服务的组合里承担回退读写，留着不参与链。
+> `config.json` 的角色：可持久化配置的主通道是 profile 补丁；它只在无 settings 服务的组合里作为 patch 级回退来源参与优先级链（`readPatchMode` 经 `configSink.peekDefaultMode()` 读它），有 settings 通道时补丁引用就是真值，它不参与。
 
 *Avoid（严禁混用）*: priority order, precedence list, 优先级数组、权重排序
 

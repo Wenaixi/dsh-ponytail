@@ -4,6 +4,62 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+> 章节类型说明：`Breaking` 与 `Compatible` 是本地扩展类型（分别表示破坏性变更与宿主兼容性说明），只保留在历史版本段落中，新条目只使用 Keep a Changelog 的标准类型（Added / Changed / Deprecated / Removed / Fixed / Security）。
+
+> 上游参考：DietrichGebert/ponytail 4.10.3（参考快照；本地版本独立演进）
+
+## [5.6.14] - 2026-12-22
+
+### Changed
+
+- **DSH 开发依赖对齐 0.3.0-rc.4**：`devDependencies` 的 `@deepseek-ai/dsh-skill` /
+  `@deepseek-ai/dsh-typert-protocol` 由 `0.3.0-rc.1` 升到 `0.3.0-rc.4`，cordis 声明
+  `~4.2.1`、schemastery 声明 `~3.20.1`（均属 rc.4 线）。rc.4 的 `dsh-skill` 自身声明
+  cordis peer `~4.2.1`、schemastery 依赖 `~3.20.1`；根声明若停在 `~4.2.0` / `~3.20.0`，
+  pnpm 会为它再装一份 3.20.1，形成 schemastery 双实例（跨实例判定可能不一致）。
+  本次同步后锁文件只剩单一 cordis 4.2.1 与 schemastery 3.20.1。5.6.13 的 Compatible 段
+  记录的是发布当时的 rc.1 状态，以本段为准。
+- **Node 与开发工具链**：`engines.node` 由 `>=20` 抬到 `^24.22.3 || >=26.13.1`，对齐
+  DSH 0.3.0-rc.4 的运行时要求，Node 20 / 22 不再支持；CI 与发布 workflow 均固定 Node 24。
+  `@types/node` 由 `^22` 抬到 `^24`，新增 `semver` 开发依赖（行为测试 C36 宿主版本判定使用）。
+  `test` 脚本由单个 `behavior.test.mjs` 扩为行为套件加 `package.json` 的 `test` 中列出的其余
+  Node 套件（当前含 `version` / `verify-engine` / `pack-variant` / `pack-manifest` /
+  `exports` / `update-badges` / `workflow-publish`，以 `package.json` 为准）；新增
+  `workflow-publish.test.mjs` 检查 `publish.yml` 的 action SHA 钉固与 dispatch tag 锚定行为。
+- **发布工作流加固**：`publish.yml` 的第三方 `uses` 全部钉到 40 位 commit SHA；
+  `workflow_dispatch` 必须指向已存在的 `v<version>` tag 提交；tag 名与 `package.json` 版本不一致时
+  提前失败；发布前比对构建产物与提交（`git add --intent-to-add lib` 覆盖未跟踪文件）；
+  `NPM_TOKEN` 只经环境变量传入脚本；发布后按版本精确查询 npm，并比对 `gitHead` 与 tag 提交树
+  （同树不同提交告警，树不同失败）。CI 同步加入 docs-verify、徽章一致性、变体打包与构建产物一致性检查。
+- **配置通道与优先级收口**：settings 晚到/替换时配置通道跟随服务生命周期并切换稳定委托 sink，
+  旧实例卸载后的迟到回执不再告警或改写状态；settings revision 未知时省略写围栏，重叠写被拒按代重建镜像；
+  文件通道 `peekDefaultMode` 保留原文供诊断链标注值无效；`/ponytail default <档>` 写入后按有效档同步运行态与会话；
+  `PONYTAIL_DEFAULT_MODE` 统一为 apply 捕获的启动快照（运行期修改/删除需重载或重启才生效）。
+- **会话与通知闭环**：全局 off 期间新建会话只落未激活占位，首次开启时按真实档位锁定基线并保持之后的前缀锁定；
+  off 出生占位跨 state 实例或重启恢复时同样按当前有效档首次激活并回写，不再沿用占位 full 基线；
+  模式提醒改为宿主确认写入会话历史后才提交已发射标记，未确认提醒在同 id 重试或新消息轮次补发；
+  待确认提醒表按会话有界维护（上限 128），长驻宿主不随会话数无限增长；
+  会话状态读取失败按未知处理并保留旧磁盘表，不再缓存空基线整表覆盖历史。
+- **技能、客户端与门禁口径**：描述回退统一为文件表 → 当前语言短描述 → frontmatter → id，Provider 与面板共用同一出口；
+  客户端等级归一与宿主一致，
+  未就绪不再输出未配置/无效结论，null/undefined 诊断链元素不再抛错；verify 覆盖全部 locale 消息键与 `exports.inject`
+  四项服务、remote/slot/patch 结构门禁，locale 门禁改为从源码正向消费契约推导（zh/en 双册同删会失败）；
+  verify-engine 校验范围覆盖；pack-manifest/exports 补图标与元信息子路径；
+  pack-variant 使用完整包名全等校验与独立输出目录；update-badges 入口按真实路径归一；过期 host-compat-check 名单同步现行策略；
+  文档与注释统一为当前仅维护 scoped 包名、隔离实例走 `link:` 正常安装。
+
+### Fixed
+
+- **配置、命令与文件自愈**：未知 revision 不再携带 0/旧围栏；逆序双拒不再残留被拒值；合法非对象根写入/重置先留样备份；
+  自愈重写失败显式告警；`.swap` 兜底只提交并清理本次实际创建的临时文件；非法 `defaultMode` 不被强转或静默归一为合法档位
+  （配置通道里数组等非字符串值转为可辨识文本并在诊断链标注无效，文件通道 `peekDefaultMode` 保留字符串原文供诊断链标注无效值）；
+  默认档命令的紧贴拼写（如 `defaultlite`）与非法目标告警且不写盘、不切档；
+  未闭合的 `disabledSkills` 数组只抢救数组内合法技能项，不吞后续键名与值；多行消息只有首行参与 `/ponytail` 解析，
+  第二行正文不再被当成命令参数。
+- **会话与面板**：全局关闭不得清空已锁定会话的 SystemPrompt 前缀（ADR-0012）；重置确认按基座部署默认档动态显示，
+  env 锁定时如实说明等级不变。Provider 描述异常/缺项与面板同源回退本语言短描述；面板 `LITE`/空白变体正确选中合法档位；
+  加载中、不可用和本地非法脏值不再误报未配置；Reset 确认/取消、写入拒绝与异常解锁、成功重载均留下有状态回归锁。
+
 ## [5.6.13] - 2026-12-15
 
 ### Changed
@@ -554,7 +610,23 @@
 
 - 首个 DSH 移植版本：单一插件包，`dsh.bundle.patch` 挂载，`PONYTAIL_DEFAULT_MODE` 三级回退且 `review` 不可作默认，全部文案中文化，触发词兼容中英文。
 
-[Unreleased]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.4.0...HEAD
+[Unreleased]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.14...HEAD
+[5.6.14]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.13...v5.6.14
+[5.6.13]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.12...v5.6.13
+[5.6.12]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.11...v5.6.12
+[5.6.11]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.10...v5.6.11
+[5.6.10]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.9...v5.6.10
+[5.6.9]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.8...v5.6.9
+[5.6.8]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.7...v5.6.8
+[5.6.7]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.6...v5.6.7
+[5.6.6]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.5...v5.6.6
+[5.6.5]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.4...v5.6.5
+[5.6.4]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.3...v5.6.4
+[5.6.3]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.2...v5.6.3
+[5.6.2]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.1...v5.6.2
+[5.6.1]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.0...v5.6.1
+[5.6.0]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.5.0...v5.6.0
+[5.5.0]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.4.0...v5.5.0
 [5.4.0]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.3.2...v5.4.0
 [5.3.2]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.3.1...v5.3.2
 [5.3.1]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.3.0...v5.3.1

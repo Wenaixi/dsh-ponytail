@@ -47,6 +47,17 @@ export const FALLBACK_DESCRIPTION: Record<SkillLang, Record<string, string>> = {
   },
 }
 
+/** 描述解析唯一出口：文件表 → 当前语言短兜底 → frontmatter → id。 */
+function resolveSkillDescription(
+  lang: SkillLang | undefined,
+  id: string,
+  fileTable: Record<string, string> | null,
+  frontmatter?: string,
+): string {
+  const safeLang: SkillLang = lang === 'en' ? 'en' : 'zh'
+  return fileTable?.[id] ?? FALLBACK_DESCRIPTION[safeLang][id] ?? frontmatter ?? id
+}
+
 export interface SkillMeta {
   id: string
   name: string
@@ -80,14 +91,20 @@ export function readSkillDescriptions(lang?: SkillLang): Record<string, string> 
  *
  * lang 缺省或非法一律按 zh 处理：调用方（面板、Provider）读的是配置值，
  * 而配置可能来自手写的补丁，不保证取值域干净。
+ *
+ * readDescriptions 仅供测试注入：回退分支（文件不可读）在真实环境中难以稳定制造，
+ * 注入一个恒返回 null 的读取器才能让 FALLBACK_DESCRIPTION 那条路径被真正执行到。
  */
-export function readSkillMeta(lang?: SkillLang): SkillMeta[] {
+export function readSkillMeta(
+  lang?: SkillLang,
+  readDescriptions: (lang: SkillLang) => Record<string, string> | null = readSkillDescriptions,
+): SkillMeta[] {
   const safeLang: SkillLang = lang === 'en' ? 'en' : 'zh'
-  const text = readSkillDescriptions(safeLang)
+  const text = readDescriptions(safeLang)
   return SKILL_IDS.map((id) => ({
     id,
     name: id,
-    description: text?.[id] ?? FALLBACK_DESCRIPTION[safeLang][id] ?? id,
+    description: resolveSkillDescription(safeLang, id, text),
   }))
 }
 import type { Context } from '@deepseek-ai/cordis'
@@ -271,6 +288,7 @@ export class PonytailProvider implements SkillProvider {
   private readonly ctx: Context
   private readonly control: SkillProviderControl
   private readonly isSkillEnabled?: (name: string) => boolean
+  private readonly readDescriptions: (lang: SkillLang) => Record<string, string> | null
   /** 当前配置要求的描述语言；每次求值现读 volatile 引用，不缓存 */
   private readonly getDescriptionLang?: () => 'zh' | 'en'
 
@@ -282,6 +300,7 @@ export class PonytailProvider implements SkillProvider {
       skillDir: string
       isSkillEnabled?: (name: string) => boolean
       getDescriptionLang?: () => 'zh' | 'en'
+      readDescriptions?: (lang: SkillLang) => Record<string, string> | null
     },
   ) {
     this.ctx = ctx
@@ -290,15 +309,17 @@ export class PonytailProvider implements SkillProvider {
     this.skillDir = options.skillDir
     this.isSkillEnabled = options.isSkillEnabled
     this.getDescriptionLang = options.getDescriptionLang
+    this.readDescriptions = options.readDescriptions ?? readSkillDescriptions
   }
 
   /**
-   * 当前语言的描述表；描述文件不可读时返回 null，调用方回退 frontmatter 里的英文。
+   * 当前语言的描述表；描述文件不可读时返回 null，调用方统一回退当前语言短描述（frontmatter 仅最终兜底）。
    * 每次现读：配置改动经 loader/volatile-update 就地更新引用并触发目录失效，
    * 缓存表会让切换停在旧语言。
    */
   private descriptions(): Record<string, string> | null {
-    return readSkillDescriptions(this.getDescriptionLang?.() ?? 'zh')
+    const lang: SkillLang = this.getDescriptionLang?.() === 'en' ? 'en' : 'zh'
+    return this.readDescriptions(lang)
   }
 
   invalidate(): void {
@@ -309,46 +330,67 @@ export class PonytailProvider implements SkillProvider {
     }
   }
 
+  /**
+   * 合并本次查询的取消信号与注册生命周期信号。
+   *
+   * 宿主在注销 provider 时会 abort 注册级 controller（dsh-skill 的 registerProvider
+   * disposer 里 `lifecycle.abort(...)`），但 options.signal 只覆盖单次查询：
+   * 只读它会让注销后仍在飞的发现继续跑完并把结果写入已失效的缓存。
+   * AbortSignal.any 让两者任一中止都立即生效；运行时 control 可能缺 signal（测试桩），
+   * 此时退化为可用的那一个。
+   */
+  private effectiveSignal(options: SkillLookupOptions): AbortSignal | undefined {
+    const controlSignal = this.control?.signal
+    if (!controlSignal) return options.signal
+    if (!options.signal) return controlSignal
+    return AbortSignal.any([options.signal, controlSignal])
+  }
+
   async list(options: SkillLookupOptions): Promise<readonly SkillCandidate[] | SkillProviderObservation> {
-    options.signal?.throwIfAborted()
+    const signal = this.effectiveSignal(options)
+    signal?.throwIfAborted()
     const candidates: SkillCandidate[] = []
     let entries: import('node:fs').Dirent[]
     // @types/node 22.x 的 readdir 选项类型未含 signal（Node 运行时自 16 起支持），
     // 用带 signal 字段的局部变量透传，signal 本身仍受 AbortSignal 类型检查
     const readdirOpts: { withFileTypes: true; signal?: AbortSignal } = {
       withFileTypes: true,
-      signal: options.signal,
+      signal,
     }
     try {
       entries = await readdir(this.skillDir, readdirOpts)
     } catch (err: unknown) {
       const code = (err as NodeJS.ErrnoException)?.code
       if (code === 'ENOENT' || code === 'ENOTDIR') {
-        this.ctx.logger.warn(`[ponytail] 未找到 skill 目录：${this.skillDir}`)
-        // 显式 observation：发现未完成，不可缓存（官方 SkillProviderObservation 语义）
-        return { candidates: [], complete: false }
+        // 缺失根 = 完整的空根：与官方 dsh-skill-filesystem 的语义一致
+        //（discover.ts 对 isAbsent 的根只登记空条目并继续）。complete:false 会被
+        // dsh-skill 判为不可缓存（skill/src/index.ts 的 cacheable 判定），导致
+        // 每次请求重扫并重复告警。目录缺失不是发现失败，其余错误照旧抛出。
+        this.ctx.logger.debug(`[ponytail] 未找到 skill 目录：${this.skillDir}`)
+        return { candidates: [], complete: true }
       }
       throw err
     }
 
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      options.signal?.throwIfAborted()
+      signal?.throwIfAborted()
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
       if (entry.name.startsWith('.')) continue
       const skillPath = join(this.skillDir, entry.name, 'SKILL.md')
-      const parsed = await parseSkillFile(skillPath, options.signal)
+      const parsed = await parseSkillFile(skillPath, signal)
       if (!parsed) {
         this.ctx.logger.warn(`[ponytail] 跳过 ${entry.name}：缺少或无效的 frontmatter`)
         continue
       }
       const descriptions = this.descriptions()
+      const lang = this.getDescriptionLang?.() ?? 'zh'
       let base: SkillBaseFields
       try {
         base = assembleSkillBase(
           parsed.data,
           skillPath,
           this.name,
-          descriptions?.[entry.name] ?? readString(parsed.data, 'description')!,
+          resolveSkillDescription(lang, entry.name, descriptions, readString(parsed.data, 'description')),
         )
       } catch (err: unknown) {
         this.ctx.logger.warn(`[ponytail] 跳过 ${skillPath}：${(err as Error).message}`)
@@ -373,23 +415,25 @@ export class PonytailProvider implements SkillProvider {
   }
 
   async get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined> {
-    options.signal?.throwIfAborted()
+    const signal = this.effectiveSignal(options)
+    signal?.throwIfAborted()
     if (this.isSkillEnabled && !this.isSkillEnabled(candidate.name)) return undefined
     const locatorObj = typeof candidate.locator === 'object' && candidate.locator !== null
       ? (candidate.locator as { path?: string; directory?: string })
       : undefined
     const targetPath = locatorObj?.path ?? candidate.path
     if (!targetPath) return undefined
-    const parsed = await parseSkillFile(targetPath, options.signal)
+    const parsed = await parseSkillFile(targetPath, signal)
     if (!parsed) return undefined
     let base: SkillBaseFields
     try {
       const descriptions = this.descriptions()
+      const lang = this.getDescriptionLang?.() ?? 'zh'
       base = assembleSkillBase(
         parsed.data,
         targetPath,
         this.name,
-        descriptions?.[candidate.name] ?? readString(parsed.data, 'description')!,
+        resolveSkillDescription(lang, candidate.name, descriptions, readString(parsed.data, 'description')),
       )
     } catch {
       return undefined
