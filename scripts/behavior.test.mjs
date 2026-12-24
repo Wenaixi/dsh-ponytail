@@ -8375,7 +8375,7 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   const projections = {
     sessionStats: { turns: 6, steps: 6, llmMs: 924000, toolMs: 0 },
     tokenUsage: { uncachedInputTokens: 5000000, cacheReadTokens: 300000, cacheWriteTokens: 0, outputTokens: 0 },
-    costUsage: { cost: 3.85 },
+    commandCodeTurnCost: { 1: 0.60, 2: 0.65, 3: 0.60, 4: 0.70, 5: 0.65, 6: 0.65 },
   }
   const chatNodes = [{ kind: 'assistant', blocks: [{ kind: 'text', text: 'hello world' }] }]
   const toolNode = (seq, name, args, output) => ({
@@ -8453,7 +8453,7 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   }
   assert.equal(find(second.tree, 'data-stat', 'cost'), null, '紧凑视图不渲染展开统计区')
   const compactText = textOf(second.tree)
-  for (const expected of ['$3.85', '15m 24s', '6 turns', 'ø $0.64 / turn']) {
+  for (const expected of ['$3.85', 'last $0.65', '15m 24s', '6 turns']) {
     assert.ok(compactText.includes(expected), '紧凑统计应显示 ' + expected + '，实际：' + JSON.stringify(compactText))
   }
   assert.ok(!compactText.includes('5.3M'), '紧凑视图隐藏 token 明细')
@@ -8463,7 +8463,7 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   const third = render(baseProps)
   assert.ok(find(third.tree, 'data-view', 'expanded'), 'Details 展开完整工作条')
   const text = textOf(third.tree)
-  for (const expected of ['$3.85', '5.3M', '15m 24s', '6 turns', 'ø $0.64 / turn', 'ø 2m 34s / turn']) {
+  for (const expected of ['$3.85', 'last $0.65 · ø $0.64', '5.3M', '15m 24s', '6 turns', 'ø 2m 34s / turn']) {
     assert.ok(text.includes(expected), 'dock 统计应显示 ' + expected + '，实际：' + JSON.stringify(text))
   }
   assert.ok(text.includes('tests') && text.includes('no tests yet'), 'Details 包含 tests 栏且无测试时如实显示')
