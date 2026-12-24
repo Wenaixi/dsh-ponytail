@@ -145,10 +145,10 @@ for (const dir of skillDirs) {
   }
 }
 
-console.log(`\n[verify] expected 6 skills, found ${skillDirs.length} -> ${skillDirs.length === 6 ? 'PASS' : 'FAIL'}`)
-if (skillDirs.length !== 6) ok = false
+console.log(`\n[verify] expected 7 skills, found ${skillDirs.length} -> ${skillDirs.length === 7 ? 'PASS' : 'FAIL'}`)
+if (skillDirs.length !== 7) ok = false
 
-const expected = ['ponytail', 'ponytail-audit', 'ponytail-debt', 'ponytail-gain', 'ponytail-help', 'ponytail-review']
+const expected = ['ponytail', 'ponytail-audit', 'ponytail-debt', 'ponytail-gain', 'ponytail-help', 'ponytail-review', 'ponytail-task-to-pr']
 for (const n of expected) {
   if (!skillDirs.includes(n)) { console.error(`[verify] missing expected skill: ${n}`); ok = false }
 }
@@ -168,6 +168,7 @@ const checks = [
   'package.json',
   'skills/ponytail/SKILL.md',
   'skills/ponytail-review/SKILL.md',
+  'skills/ponytail-task-to-pr/SKILL.md',
   'skills/descriptions.zh.json',
   'skills/descriptions.en.json',
 ]
@@ -385,7 +386,7 @@ const officialConfigChecks = [
   ['远程通道不含写端点（写操作归 settings）', !/@Remote\(\s*['"](set|write|update|reset|toggle)['"]\s*\)/.test(remoteSrc)],
   ['技能描述语言为无默认值的 volatile 字段（未配置与显式 zh 可区分，跟随宿主；读侧 resolveSkillLang 归一）', /skillDescriptionLang: Schema\.any\(\)\.volatile\(\)/.test(hostSrc) && !/skillDescriptionLang:\s*Schema[^\n]*\.default\(/.test(hostSrc)],
   ['技能元数据随远程通道提供（readSkillMeta 按语言下发）', /export function readSkillMeta\(\s*lang\?: SkillLang[,)]/.test(remoteSrc)],
-  ['远程快照携带技能描述语言与 6 项元数据', /skills: readSkillMeta\(skillLang\)/.test(hostSrc)],
+  ['远程快照携带技能描述语言与 7 项元数据', /skills: readSkillMeta\(skillLang\)/.test(hostSrc)],
   ['描述语言变更触发技能目录失效（否则模型侧读旧语言）', /touched\.has\('skillDescriptionLang'\)/.test(hostSrc)],
   ['src/ponytail-http.ts 已删除（不再有自制端点）', !existsSync(join(rootDir, 'src', 'ponytail-http.ts'))],
   ['宿主不再注入 webServer', !/webServer/.test(hostSrc)],

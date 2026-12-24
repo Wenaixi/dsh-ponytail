@@ -4,8 +4,8 @@
   "chain.shadowed": "被覆盖",
   "chain.unset": "未设置",
   "chain.valueUnset": "(未设置)",
-  "confirm.reset": "确定恢复默认配置吗？等级回到部署默认（{level}），并重新启用全部 6 个技能。",
-  "confirm.resetLocked": "确定恢复默认配置吗？将清除 profile 补丁里的运行等级与技能开关，并重新启用全部 6 个技能。技能描述语言偏好会保留。运行等级由环境变量决定，不会因此改变。",
+  "confirm.reset": "确定恢复默认配置吗？等级回到部署默认（{level}），并重新启用全部 7 个技能。",
+  "confirm.resetLocked": "确定恢复默认配置吗？将清除 profile 补丁里的运行等级与技能开关，并重新启用全部 7 个技能。技能描述语言偏好会保留。运行等级由环境变量决定，不会因此改变。",
   "dock.action.audit": "审计",
   "dock.action.board": "看板",
   "dock.action.compact": "压缩",
@@ -67,7 +67,7 @@
   "location.patch": "cordis.patch.yml",
   "meta": {
     "title": "懒人模式",
-    "description": "DietrichGebert/ponytail 懒人 senior 模式与七阶梯子完美移植，6 个技能描述双语自由切换，各个技能自由开关，零 tool 注册，全场景零缓存破坏。"
+    "description": "DietrichGebert/ponytail 懒人 senior 模式移植，7 个技能描述双语自由切换，各个技能自由开关，零 tool 注册，全场景零缓存破坏。"
   },
   "mode.full": "标准",
   "mode.hint": "控制梯子提示词的注入强度，改动即时生效并写入配置文件，对所有会话生效。",

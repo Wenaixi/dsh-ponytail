@@ -13,7 +13,7 @@
   <em>最好的代码就是你从未写过的代码。</em>
 </p>
 
-这是 [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) 的 DeepSeek Harness（DSH）移植版，由我们独立维护（ADR-0010）。它把七阶梯子直接写进系统提示词，附带 6 个专项技能，不注册任何 tool。
+这是 [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) 的 DeepSeek Harness（DSH）移植版，由我们独立维护（ADR-0010）。它把「最小完整改动」提示词直接写进系统提示词，附带 7 个专项技能，不注册任何 tool。
 
 ## 它是什么
 
@@ -40,7 +40,7 @@ dsh --profile <profile> --dump-config | grep -A2 ponytail
 
 ```
 /ponytail            只报告当前等级（不切档）
-/ponytail full       切到 full（七阶梯子全开）
+/ponytail full       切到 full（默认完整规则）
 /ponytail lite       只做最低限度
 /ponytail ultra      先挑战需求本身
 /ponytail off        关闭注入
@@ -75,11 +75,12 @@ stop ponytail        同 off，整句匹配
 
 | 技能 | 作用 |
 |---|---|
-| `/ponytail` | 核心模式：七阶梯子，资深懒人工程师的思维习惯 |
-| `/ponytail-review` | 过度设计代码评审：专门找那些能删掉的代码 |
-| `/ponytail-audit` | 全仓复杂度审计，按可删除的收益排序 |
-| `/ponytail-debt` | 收集 `ponytail:` 注释，整理成可以执行的债务台账 |
-| `/ponytail-gain` | 极简指标看板，展示代码缩减的实测基准 |
+| `/ponytail` | 核心模式：最小完整改动，资深懒人工程师的思维习惯 |
+| `/ponytail-review` | 面向变更的质量评审：正确性、安全、负载、测试、性能与可删代码 |
+| `/ponytail-audit` | 全仓质量审计，按重要性排序并给出具体修复 |
+| `/ponytail-debt` | 收集 `shortcut:`（及旧 `ponytail:`）注释，整理成债务台账 |
+| `/ponytail-gain` | agentic benchmark 实测收益记分板 |
+| `/ponytail-task-to-pr` | 把任务变成经过多轮评审的 GitHub PR，最多 10 轮；仅在显式调用时运行 |
 | `/ponytail-help` | 模式、命令与技能的速查卡 |
 
 ## 技能正文与描述语言
@@ -90,7 +91,7 @@ stop ponytail        同 off，整句匹配
 
 ## 配置面板
 
-已安装插件的卡片详情里内嵌了一块配置面板，包含强度等级控制、6 个技能各自的开关（关闭主技能 ponytail 会同时停掉整个梯子注入与档位提醒）、一键重置按钮，以及一条三级优先级诊断链，逐项显示环境变量、profile 补丁和内置兜底当前的值与是否生效。重置确认框会写明重置后生效的部署默认档位；等级被环境变量锁定时，则如实说明运行等级不会改变。
+已安装插件的卡片详情里内嵌了一块配置面板，包含强度等级控制、7 个技能各自的开关（关闭主技能 ponytail 会同时停掉整个提示词注入与档位提醒）、一键重置按钮，以及一条三级优先级诊断链，逐项显示环境变量、profile 补丁和内置兜底当前的值与是否生效。重置确认框会写明重置后生效的部署默认档位；等级被环境变量锁定时，则如实说明运行等级不会改变。
 
 等级分段控件只反映真正持久化下来的配置。如果补丁里没有写 `defaultMode`，控件就会高亮末尾追加的那一段 `unset`。当前实际运行的等级则单独显示在诊断区的标题文字里，两者不会混淆。
 

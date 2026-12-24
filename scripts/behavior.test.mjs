@@ -147,24 +147,24 @@ test('render: review 返回指针文本，不读取 SKILL.md', () => {
 test('render: 无效 skillDir 回退 fallback 指令而非抛错', () => {
   const out = render(join(skillDir, '__missing__'), 'full')
   assert.ok(out.includes('PONYTAIL active - level: full'))
-  assert.ok(out.includes('## The ladder'), 'fallback 指令也应为上游英文')
+  assert.ok(out.includes('## The smallest complete change'), 'fallback 指令也应为上游英文')
 })
 
-// detectClipShape 是「裁剪形态漂移」的显式探针：上游把模式表格/示例改成别的写法时，
+// detectClipShape 是「裁剪形态漂移」的显式探针：上游把模式表格改成别的写法时，
 // 三档会静默注入同一份全文（功能不坏，缓存与成本优势消失）。这里锁死当前形态。
-test('detectClipShape: SKILL.md 的档位行被识别，每档裁剪后恰好保留一行表格与一行示例', async () => {
+test('detectClipShape: SKILL.md 的档位行被识别，每档裁剪后恰好保留本档表格行', async () => {
   const { detectClipShape, render: renderBody } = await import('../lib/ponytail-instructions.js')
   const raw = await readFileFsp(join(skillDir, 'ponytail', 'SKILL.md'), 'utf8')
   const rawShape = detectClipShape(raw)
   assert.equal(rawShape.tableRows, 3, 'SKILL.md 应有 lite/full/ultra 三行模式表格')
-  assert.equal(rawShape.exampleRows, 3, 'SKILL.md 应有 lite/full/ultra 三行示例')
-  assert.equal(rawShape.labelled, 6, '六处档位标记都必须被识别（为 0 即三档注入同一份全文）')
+  assert.equal(rawShape.exampleRows, 0, '新版上游正文不再带示例行')
+  assert.equal(rawShape.labelled, 3, '三处档位标记都必须被识别（为 0 即三档注入同一份全文）')
   for (const mode of ['lite', 'full', 'ultra']) {
     const shape = detectClipShape(renderBody(skillDir, mode))
     assert.ok(shape.labelled > 0, mode + ': 裁剪结果必须仍有可识别档位标记')
     assert.equal(shape.tableRows, 1, mode + ': 裁剪后只保留本档的表格行')
-    assert.equal(shape.exampleRows, 1, mode + ': 裁剪后只保留本档的示例行')
-    assert.equal(shape.labelled, 2, mode + ': 恰好一行表格 + 一行示例')
+    assert.equal(shape.exampleRows, 0, mode + ': 新版正文没有示例行')
+    assert.equal(shape.labelled, 1, mode + ': 恰好保留一行表格')
   }
 })
 
@@ -397,11 +397,11 @@ test('createPonytailState: syncFromFile 只落归一值，off/OFF 一律关闭�
   }
 })
 
-test('render: lite 渲染不含 ultra/full 示例行（示例行裁剪契约）', () => {
+test('render: lite 只保留 lite 模式行（模式行裁剪契约）', () => {
   const out = render(skillDir, 'lite')
-  assert.ok(out.includes('- lite:'), 'lite 渲染应包含 lite 示例行')
-  assert.ok(!out.includes('- full:'), 'lite 渲染不应包含 full 示例行')
-  assert.ok(!out.includes('- ultra:'), 'lite 渲染不应包含 ultra 示例行')
+  assert.ok(out.includes('| **lite** |'), 'lite 渲染应包含 lite 模式行')
+  assert.ok(!out.includes('| **full** |'), 'lite 渲染不应包含 full 模式行')
+  assert.ok(!out.includes('| **ultra** |'), 'lite 渲染不应包含 ultra 模式行')
 })
 
 test('list: 无 SKILL.md 的目录被跳过且不抛错（stat 删除后的失败面收敛）', async () => {
@@ -821,7 +821,7 @@ test('PonytailProvider: list() 与 get() 严格过滤禁用技能（3A 物理隐
   const candidates = await provider.list({})
   assert.ok(Array.isArray(candidates))
   const names = candidates.map(c => c.name)
-  // 6 个技能中，禁用的 2 个绝对不出现在列表中
+  // 7 个技能中，禁用的 2 个绝对不出现在列表中
   assert.strictEqual(names.includes('ponytail-review'), false)
   assert.strictEqual(names.includes('ponytail-gain'), false)
   assert.strictEqual(names.includes('ponytail'), true)
@@ -1112,7 +1112,7 @@ test('C2 技能描述: readSkillMeta 按语言取描述，两种语言都与描�
   assert.ok(tableZh && tableEn, '两份描述文件都必须可读')
   for (const lang of ['zh', 'en']) {
     const metas = readSkillMeta(lang)
-    assert.equal(metas.length, 6)
+    assert.equal(metas.length, 7)
     for (const meta of metas) {
       assert.equal(meta.description, (lang === 'zh' ? tableZh : tableEn)[meta.id],
         meta.id + ' 的 ' + lang + ' 描述必须与描述文件一致')
@@ -1141,7 +1141,7 @@ test('C2 技能元数据: 非法语言值按 zh 处理（读取器只接语言�
   const { readSkillMeta } = await import('../lib/ponytail-remote.js')
   // 传入目录式垃圾值：非法语言必须整条走 zh 路径，而不是去读 skills/<垃圾>/ 下的文件
   const metas = readSkillMeta(skillDir + '__missing__')
-  assert.equal(metas.length, 6, '非法语言同样返回 6 项元数据')
+  assert.equal(metas.length, 7, '非法语言同样返回 7 项元数据')
   assert.equal(metas[0].id, 'ponytail')
   assert.deepEqual(metas, readSkillMeta('zh'), '非法语言的结果必须与 zh 完全一致')
 })
@@ -1557,10 +1557,10 @@ test('C11 Remote 通道: snapshot 返回当前等级与三级诊断链', async (
   assert.equal(isRemoteJsonValue(value), true, '返回值必须能无损过线缆（否则浏览器收到后类型不符）')
 })
 
-test('C11 技能元数据: readSkillMeta 按语言下发 6 项，缺语言按 zh 处理', async () => {
+test('C11 技能元数据: readSkillMeta 按语言下发 7 项，缺语言按 zh 处理', async () => {
   const { readSkillMeta } = await import('../lib/ponytail-remote.js')
   const metas = readSkillMeta('zh')
-  assert.equal(metas.length, 6, '随包发布 6 个技能')
+  assert.equal(metas.length, 7, '随包发布 7 个技能')
   assert.ok(metas.every((m) => typeof m.description === 'string' && m.description.length > 0),
     '描述来自 skills/descriptions.zh.json，不得为空')
   assert.ok(metas.some((m) => m.id === 'ponytail-review'), '目录名即技能 id')
@@ -1569,13 +1569,13 @@ test('C11 技能元数据: readSkillMeta 按语言下发 6 项，缺语言按 zh
   assert.deepEqual(readSkillMeta(undefined), metas, '缺省语言按 zh 处理')
 })
 
-test('C11 技能元数据: 描述文件可读时 6 项描述均为非空字符串', async () => {
+test('C11 技能元数据: 描述文件可读时 7 项描述均为非空字符串', async () => {
   const { readSkillMeta, readSkillDescriptions } = await import('../lib/ponytail-remote.js')
   // 先证明走的是「文件可读」分支：否则本用例与「不可读回退 FALLBACK_DESCRIPTION」无法区分。
   assert.notEqual(readSkillDescriptions('zh'), null, '前置条件：zh 描述文件必须可读')
   const table = JSON.parse(await readFileFsp(join(skillDir, 'descriptions.zh.json'), 'utf8'))
   const metas = readSkillMeta('zh')
-  assert.equal(metas.length, 6, '描述缺失不得让面板空白')
+  assert.equal(metas.length, 7, '描述缺失不得让面板空白')
   for (const meta of metas) {
     assert.equal(meta.description, table[meta.id],
       meta.id + ' 的描述必须与 descriptions.zh.json 逐字一致，不得是兜底短描述')
@@ -1587,10 +1587,26 @@ test('C11 技能元数据: 描述文件不可读时逐项回退 FALLBACK_DESCRIP
   const { FALLBACK_DESCRIPTION } = await import('../lib/ponytail-skills.js')
   // 注入恒返回 null 的读取器 = 描述文件不可读：这正是旧测试声称覆盖却从未触发的分支
   const metas = readSkillMeta('zh', () => null)
-  assert.equal(metas.length, 6)
+  assert.equal(metas.length, 7)
   for (const meta of metas) {
     assert.equal(meta.description, FALLBACK_DESCRIPTION.zh[meta.id], meta.id + ' 必须回退到 zh 兜底短描述')
   }
+})
+
+test('C11 技能元数据: ponytail-task-to-pr 仅用户可调用且正文随包发布', async () => {
+  const { PonytailProvider } = await import('../lib/ponytail-skills.js')
+  const provider = new PonytailProvider(
+    { logger: { warn() {}, info() {}, debug() {} } },
+    { invalidate() {} },
+    { skillDir, getDescriptionLang: () => 'en' },
+  )
+  const list = await provider.list({})
+  const taskToPr = list.find((candidate) => candidate.name === 'ponytail-task-to-pr')
+  assert.ok(taskToPr, 'ponytail-task-to-pr 必须随包发布')
+  assert.deepEqual(taskToPr.invocation, { modelInvocable: false, userInvocable: true })
+  const definition = await provider.get(taskToPr, {})
+  assert.ok(definition && definition.content.includes('# Task to PR'))
+  assert.ok(definition.content.includes('Leave the PR open for'))
 })
 
 
@@ -2466,7 +2482,7 @@ test('C15 页脚状态: 配置快照 unavailable 时显示专用文案，不谎�
 
 test('第24轮 #16: 配置快照未就绪时技能开关显示为未选中且禁用，ready 后恢复真实值', async () => {
   // 病根：disabled 取 `snapshot.value?.disabledSkills ?? []`，快照未就绪时 value 为 null，
-  // 六个技能全部显示为「开启」——禁用只阻止交互，不阻止这个假显示。
+  // 七个技能全部显示为「开启」——禁用只阻止交互，不阻止这个假显示。
   const collectSwitches = (node, out = []) => {
     if (node === null || typeof node !== 'object') return out
     if (Array.isArray(node)) { for (const child of node) collectSwitches(child, out); return out }
@@ -2481,8 +2497,8 @@ test('第24轮 #16: 配置快照未就绪时技能开关显示为未选中且禁
     configSnapshot: { status: 'loading', value: null, base: null, user: null, revision: 0, writable: false },
   })
   const loadingSwitches = collectSwitches(loading.tree)
-  assert.equal(loadingSwitches.length, 6, '六个技能各一个开关')
-  assert.deepEqual(loadingSwitches.map((s) => s.checked), [false, false, false, false, false, false],
+  assert.equal(loadingSwitches.length, 7, '七个技能各一个开关')
+  assert.deepEqual(loadingSwitches.map((s) => s.checked), [false, false, false, false, false, false, false],
     '快照未就绪时不得把「没读到」当成「没禁用」而显示为开启')
   assert.ok(loadingSwitches.every((s) => s.disabled === true), '快照未就绪时开关必须禁用')
 
@@ -2491,9 +2507,9 @@ test('第24轮 #16: 配置快照未就绪时技能开关显示为未选中且禁
     configSnapshot: { status: 'ready', value: { disabledSkills: ['ponytail-review'] }, base: {}, user: {}, revision: 1, writable: true },
   })
   const readySwitches = collectSwitches(ready.tree)
-  assert.equal(readySwitches.length, 6)
-  assert.equal(readySwitches.filter((s) => s.checked).length, 5, 'ready 时只有配置里禁用的那个技能显示为关闭')
-  assert.equal(readySwitches.at(-1).checked, false, 'ponytail-review 被禁用（SKILL_IDS 排序后位于末位）')
+  assert.equal(readySwitches.length, 7)
+  assert.equal(readySwitches.filter((s) => s.checked).length, 6, 'ready 时只有配置里禁用的那个技能显示为关闭')
+  assert.equal(readySwitches.filter((s) => !s.checked).length, 1, 'ready 时只有一个技能显示为关闭')
 })
 
 test('C14 locale: state.saved 渠道中立，不再指向 ponytail 目录', async () => {
@@ -2656,8 +2672,8 @@ test('C16 描述语言: Provider 按配置语言下发，缺省与非法值回�
   }
   const zhResult = await collect('zh')
   const enResult = await collect('en')
-  assert.equal(zhResult.candidates.length, 6)
-  assert.equal(enResult.candidates.length, 6)
+  assert.equal(zhResult.candidates.length, 7)
+  assert.equal(enResult.candidates.length, 7)
   const pick = (r) => r.candidates.find((c) => c.name === 'ponytail-review')
   assert.equal(pick(zhResult).description, zh['ponytail-review'],
     '配置 zh 时模型目录拿中文描述')
@@ -2780,7 +2796,7 @@ test('C16 描述文件: 六项齐备、无中文混入英文表、长度在宿�
   for (const lang of ['zh', 'en']) {
     const table = readSkillDescriptions(lang)
     assert.ok(table, lang + ' 描述文件必须完整（缺项即视为不可读并回退）')
-    assert.equal(Object.keys(table).length, 6)
+    assert.equal(Object.keys(table).length, 7)
     for (const [id, desc] of Object.entries(table)) {
       assert.ok(desc.length > 0, id + ' 的 ' + lang + ' 描述不得为空')
       // 官方 dsh-tool-skill 的 catalogDescriptionMaxLength 默认 500（lib/index.js:52），
@@ -6384,7 +6400,7 @@ test('第35轮 #14: providerName/skillDir 脏值不抛错，apply 回退包内 s
     assert.equal(sections.length, 1, '提示词段仍必须注册')
     const text = sections[0].text()
     assert.ok(text.includes('PONYTAIL active - level: full'), '仍应正常渲染等级头')
-    assert.ok(text.includes('## The ladder'), 'skillDir 必须回退到包内 skills 目录（否则读不到 SKILL.md）')
+    assert.ok(text.includes('## The smallest complete change'), 'skillDir 必须回退到包内 skills 目录（否则读不到 SKILL.md）')
   } finally {
     if (savedHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = savedHome
@@ -7689,7 +7705,7 @@ test('B-R3 #04a: 描述文件不可读时 Provider list/get 与面板同源回�
       { skillDir: dir, getDescriptionLang: () => 'zh', readDescriptions: () => null },
     )
     const list = await provider.list({})
-    assert.equal(list.length, 6)
+    assert.equal(list.length, 7)
     const panel = readSkillMeta('zh', () => null)
     for (const candidate of list) {
       assert.equal(candidate.description, FALLBACK_DESCRIPTION.zh[candidate.name])
