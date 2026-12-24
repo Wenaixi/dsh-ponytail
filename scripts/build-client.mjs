@@ -43,8 +43,8 @@ const LOCALE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'loca
 const readLocale = (name) => JSON.parse(readFileSync(join(LOCALE_ROOT, name), 'utf8'))
 const ZH_BUILD = readLocale('zh.json')
 const EN_BUILD = readLocale('en.json')
-if (SKILL_IDS_BUILD.length !== 6) {
-  console.error('[build-client] 技能目录应含 6 个 SKILL.md，实际 ' + SKILL_IDS_BUILD.length)
+if (SKILL_IDS_BUILD.length !== 7) {
+  console.error('[build-client] 技能目录应含 7 个 SKILL.md，实际 ' + SKILL_IDS_BUILD.length)
   process.exit(1)
 }
 

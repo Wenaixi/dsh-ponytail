@@ -1,8 +1,9 @@
 {
-  "ponytail": "强制使用最懒但可用的解法，追求最简、最短、最精。像一位见过一切的老手：先质疑需求是否该存在（YAGNI），优先复用标准库、平台原生能力，一行能解决就不用五十行。支持 lite/full（默认）/ultra 三档强度。适用于任何编码任务：编写、新增、重构、修复、评审、设计代码，以及选型依赖。触发词：ponytail / 偷懒 / 懒人模式 / 最简解法 / 最小解法 / yagni / 少做一点 / 最短路径 / 讨厌过度设计、臃肿、样板代码、没必要的依赖时也请使用。非编码请求（常识、文案、翻译、总结、菜谱）请勿使用。",
-  "ponytail-review": "专挑过度设计的代码评审，只找能删的东西：重复造的标准库、没必要的依赖、臆想的抽象、闲置的灵活性。每条发现一行写完：位置、该删什么、用什么替代。触发词：过度设计评审 / 能删什么 / 是否过度设计 / 简化评审 / ponytail-review / /ponytail-review。配合面向正确性的评审使用，本技能只猎复杂度。",
-  "ponytail-audit": "全仓过度设计审计，类似 ponytail-review，但扫描的是整个代码库而非 diff：按可删行数排序，列出能删、能简化、能用标准库/原生替代的地方。触发词：审计代码库 / 审计过度设计 / 这个仓库能删什么 / 找臃肿 / ponytail-audit / /ponytail-audit。一次性报告，不直接改代码。",
-  "ponytail-debt": "把代码库中所有 `ponytail:` 注释收割为债务台账，让 ponytail 有意留下的捷径和延期不会悄悄烂成「以后再说就是永远不做」。触发词：ponytail debt / /ponytail-debt / ponytail 延期了什么 / 列出捷径 / ponytail 台账 / 标记了什么待做。一次性报告，不改代码。",
-  "ponytail-gain": "以精简看板展示 ponytail 的实测收益：更少代码、更低成本、更快速度，数据来自 benchmark 中位数。一次性展示，非持久模式，也非本仓实时统计。触发词：/ponytail-gain / ponytail gain / ponytail 能省多少 / 展示 ponytail 收益 / ponytail 看板。",
-  "ponytail-help": "ponytail 全量模式、技能与命令的速查卡，一次性展示，非持久模式。触发词：/ponytail-help / ponytail help / ponytail 有哪些命令 / 怎么用 ponytail。"
+  "ponytail": "强制使用最懒但完整的解法：用最少的新代码完整解决问题，并用忙碌读者一遍就能看懂的回复收尾。写之前检查调用方、测试与潜在破坏；优先复用现有代码、标准库、平台原生能力和已安装依赖；非平凡逻辑必须留下一个小检查。支持 lite/full（默认）/ultra 三档。适用于任何编码任务，或用户说 ponytail / 偷懒 / 懒人模式 / 最简解法 / yagni / 抱怨过度设计时。",
+  "ponytail-review": "面向变更的质量评审：检查 bug、安全、真实负载、缺失测试、慢路径，以及该删除、复用、合并或拆分的代码。会读取关联代码而不只看 diff；每条发现给出具体触发场景、最小修复和忽略后果。触发词：审查这个 / 代码评审 / 审查 PR / 过度设计评审 / ponytail-review / /ponytail-review。",
+  "ponytail-audit": "面向整个仓库的质量审计：先梳理入口、数据流与预期负载，再按重要性排序 bug、安全、负载、缺失测试、慢路径和可精简代码；每条给出具体场景与最小修复。一次性报告，不直接改代码。触发词：审计代码库 / 审查整个仓库 / 找臃肿 / ponytail-audit / /ponytail-audit。",
+  "ponytail-debt": "把所有 `shortcut:`（以及旧 `ponytail:`）标记收割为债务台账：简化了什么、已知上限是什么、何时升级；缺少升级触发的条目标记为腐烂风险。一次性报告，不改代码。触发词：ponytail 债务 / ponytail 延期了什么 / 列出捷径 / ponytail 台账 / /ponytail-debt。",
+  "ponytail-gain": "以精简记分板展示 ponytail 在 39 项 agentic benchmark 上的实测收益：代码行数减少 53%、输出 token 减少 45%、成本降低 26%、耗时减少 41%，逻辑需要时测试更多。一次性展示，不是本仓实时数据。触发词：/ponytail-gain / ponytail 能省多少 / 展示 ponytail 收益。",
+  "ponytail-help": "ponytail 等级、技能与命令速查卡，覆盖 ponytail-review、ponytail-audit、ponytail-debt、ponytail-gain、ponytail-task-to-pr 与 ponytail-help。一次性展示。触发词：/ponytail-help / ponytail help / 怎么用 ponytail。",
+  "ponytail-task-to-pr": "把任务（工单、issue、纯文本或对话里的需求）变成已评审的 GitHub PR：先复述计划，在独立 worktree/分支里写代码与测试、创建 PR，然后用全新评审代理最多做 10 轮内联评论审查，逐条修复、回复并解决。只在用户明确按名调用时运行，永不自动合并。"
 }

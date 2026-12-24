@@ -400,7 +400,7 @@ if (/dual package name/i.test(ciWorkflow)) {
   if (!rewriteDoc) failures.push('缺少 docs/upstream-rewrites.md（技能正文本地改写的登记处）')
   else {
     if (!/```json/.test(rewriteDoc)) failures.push('docs/upstream-rewrites.md 缺少机器可读的 JSON 清单')
-    for (const needle of ['--exclude-dir={node_modules,.git,dist,build,lib}', '25–58%']) {
+    for (const needle of ['--exclude-dir={node_modules,.git,dist,build,lib}', 'assets/benchmark-agentic.svg']) {
       if (!rewriteDoc.includes(needle)) failures.push('docs/upstream-rewrites.md 未登记已知改写：' + needle)
     }
   }
