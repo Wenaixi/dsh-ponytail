@@ -8460,14 +8460,19 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   assert.equal(find(third.tree, 'data-mode', 'full').props['aria-pressed'], true, '当前会话档位应高亮')
 
   find(third.tree, 'data-mode', 'lite').props.onClick()
+  assert.deepEqual(inputCalls, { drafts: ['/ponytail lite'], submits: 1 }, '点击档位应提交 /ponytail 命令')
+  assert.equal(remoteCalls.some((call) => call[0] === 'setSessionMode'), false, '点击档位不得绕过 Ponytail 命令直改状态')
+  remoteMode = 'lite'
+  const modeRefresh = render(baseProps)
+  flushEffects(modeRefresh)
   await new Promise((resolve) => setTimeout(resolve, 0))
   const fourth = render(baseProps)
-  assert.equal(find(fourth.tree, 'data-mode', 'lite').props['aria-pressed'], true, '切档后高亮新档位')
+  assert.equal(find(fourth.tree, 'data-mode', 'lite').props['aria-pressed'], true, 'Ponytail 命令生效后高亮新档位')
   assert.equal(find(fourth.tree, 'data-mode', 'full').props['aria-pressed'], false)
-  assert.deepEqual(remoteCalls.at(-1), ['setSessionMode', 'session-dock', 'lite'])
+  assert.ok(remoteCalls.filter((call) => call[0] === 'sessionMode').length >= 2)
 
   find(fourth.tree, 'data-action', 'review').props.onClick()
-  assert.deepEqual(inputCalls, { drafts: ['/ponytail-review'], submits: 1 }, '空闲且无草稿时快捷动作直接运行')
+  assert.deepEqual(inputCalls, { drafts: ['/ponytail lite', '/ponytail-review'], submits: 2 }, '空闲且无草稿时快捷动作直接运行')
 
   const clipboard = { text: null }
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
@@ -8490,7 +8495,7 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   const sixth = render(baseProps)
   assert.ok(find(sixth.tree, 'data-view', 'compact'), 'Compact 收紧为紧凑视图')
   assert.equal(find(sixth.tree, 'data-mode', 'full'), null)
-  assert.deepEqual(inputCalls, { drafts: ['/ponytail-review'], submits: 1 }, '收紧视图不发送 /compact 或改动输入')
+  assert.deepEqual(inputCalls, { drafts: ['/ponytail lite', '/ponytail-review'], submits: 2 }, '收紧视图不发送 /compact 或改动输入')
 
   const blocked = render({ ...baseProps, input: { draft: 'half-written prompt', phase: 'plain' } })
   assert.equal(find(blocked.tree, 'data-action', 'review').props.disabled, true, '有草稿时不得静默覆盖')
@@ -8501,6 +8506,8 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   find(blocked.tree, 'data-action', 'details').props.onClick()
   const blockedExpanded = render({ ...baseProps, input: { draft: 'half-written prompt', phase: 'plain' } })
   assert.equal(find(blockedExpanded.tree, 'data-action', 'copy').props.disabled, false, 'Copy 不依赖草稿状态')
+  assert.equal(find(blockedExpanded.tree, 'data-mode', 'full').props.disabled, true, '有草稿时档位按钮也不得覆盖输入')
+  assert.equal(find(blockedExpanded.tree, 'data-mode', 'full').props.title, clearHint)
 
   const attached = render({ ...baseProps, input: { draft: '', attachmentIds: ['file-1'], phase: 'plain' } })
   assert.equal(find(attached.tree, 'data-action', 'review').props.disabled, true, '只有附件没有文字时也不得替换并提交')

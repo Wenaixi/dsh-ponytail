@@ -249,14 +249,12 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
       : session.running === true;
 
     const [mode, setMode] = useState(null);
-    const [modeBusy, setModeBusy] = useState(false);
     const [modeError, setModeError] = useState(false);
     const [feedback, setFeedback] = useState(null);
     const [compactView, setCompactView] = useState(true);
     const [costHistory, setCostHistory] = useState(EMPTY_LIST);
     const modeGen = useRef(0);
     const loadGen = useRef(0);
-    const modeBusyRef = useRef(false);
     const modeSession = useRef(null);
     const costTrack = useRef({ sessionId: null, ready: false, turns: 0, cost: null, pending: 0 });
 
@@ -285,8 +283,6 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
       if (changed) {
         modeSession.current = sessionId;
         modeGen.current += 1;
-        modeBusyRef.current = false;
-        setModeBusy(false);
         setMode(null);
         setModeError(false);
       }
@@ -294,7 +290,6 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
         if (changed && !props.remoteReady) setModeError(true);
         return undefined;
       }
-      if (modeBusyRef.current) return undefined;
       const token = ++loadGen.current;
       const gen = modeGen.current;
       Promise.resolve(props.loadSessionMode(sessionId)).then(function (next) {
@@ -312,7 +307,7 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
       return function () {
         if (token === loadGen.current) loadGen.current += 1;
       };
-    }, [sessionId, running, turns]);
+    }, [sessionId, running, turns, input.phase]);
 
     useEffect(function () {
       let track = costTrack.current;
@@ -347,24 +342,10 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
     }, [sessionId, stats, turns, totalCost]);
 
     function chooseMode(next) {
-      if (modeBusyRef.current || !sessionId || !props.remoteReady || next === mode) return;
-      modeGen.current += 1;
+      if (!sessionId || !inputActions || next === mode || blockedReason !== null) return;
       loadGen.current += 1;
-      const gen = modeGen.current;
-      modeBusyRef.current = true;
-      setModeBusy(true);
       setModeError(false);
-      Promise.resolve(props.setSessionMode(sessionId, next)).then(function (applied) {
-        if (gen !== modeGen.current) return;
-        setMode(normalizeMode(applied) || next);
-      }, function () {
-        if (gen === modeGen.current) flash(T("dock.modeFailed"));
-      }).then(function () {
-        if (gen === modeGen.current) {
-          modeBusyRef.current = false;
-          setModeBusy(false);
-        }
-      });
+      runCommand("/ponytail " + next);
     }
 
     function runCommand(command) {
@@ -406,10 +387,10 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
     }
     const timeCaption = turns > 0 ? T("dock.avgTurn", { time: compactDuration(agentMs / turns) }) : T("dock.noTurns");
     const compactTimeTitle = turns > 0 ? T("dock.agentTime") + " · " + timeCaption : T("dock.agentTime");
-    const modeDisabled = modeBusy || !props.remoteReady;
-    const disabledModeTitle = !props.remoteReady || modeError
+    const modeDisabled = !props.remoteReady || !inputActions || blockedReason !== null;
+    const disabledModeTitle = !props.remoteReady || !inputActions || modeError
       ? T("dock.modeUnavailable")
-      : modeBusy ? T("dock.modeBusy") : "";
+      : blockedReason !== null ? blockedReason : "";
     let testValue = "—";
     let testSub = T("dock.testsNone");
     let testDisplay = "none";
