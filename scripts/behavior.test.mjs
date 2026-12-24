@@ -8458,6 +8458,8 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   assert.ok(text.includes('tests') && text.includes('no tests yet'), 'Details 包含 tests 栏且无测试时如实显示')
   assert.equal(find(third.tree, 'data-test-state', 'none').props['data-test-stale'], 'false')
   assert.equal(find(third.tree, 'data-mode', 'full').props['aria-pressed'], true, '当前会话档位应高亮')
+  const idleHint = find(third.tree, 'data-hint-visible', 'false')
+  assert.ok(idleHint && idleHint.props['aria-hidden'] === 'true', '展开视图空闲时保留隐藏提示行占位，输入时不抖动')
 
   find(third.tree, 'data-mode', 'lite').props.onClick()
   assert.deepEqual(inputCalls, { drafts: ['/ponytail lite'], submits: 1 }, '点击档位应提交 /ponytail 命令')
@@ -8501,10 +8503,12 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   assert.equal(find(blocked.tree, 'data-action', 'review').props.disabled, true, '有草稿时不得静默覆盖')
   const clearHint = 'Send or clear your draft and attachments before running a quick action'
   assert.equal(find(blocked.tree, 'data-action', 'review').props.title, clearHint)
-  assert.ok(textOf(blocked.tree).includes(clearHint), '禁用原因必须作为可见提示出现，不能只放在 title')
+  assert.equal(find(blocked.tree, 'data-hint-visible', 'true'), null, '紧凑视图不插入提示行，避免输入时高度变化')
   assert.notEqual(find(blocked.tree, 'data-action', 'details').props.disabled, true, 'Details 不受草稿阻塞')
   find(blocked.tree, 'data-action', 'details').props.onClick()
   const blockedExpanded = render({ ...baseProps, input: { draft: 'half-written prompt', phase: 'plain' } })
+  const blockedHint = find(blockedExpanded.tree, 'data-hint-visible', 'true')
+  assert.ok(blockedHint && textOf(blockedHint).includes(clearHint), '展开视图的禁用原因填入固定提示行，不能只放在 title')
   assert.equal(find(blockedExpanded.tree, 'data-action', 'copy').props.disabled, false, 'Copy 不依赖草稿状态')
   assert.equal(find(blockedExpanded.tree, 'data-mode', 'full').props.disabled, true, '有草稿时档位按钮也不得覆盖输入')
   assert.equal(find(blockedExpanded.tree, 'data-mode', 'full').props.title, clearHint)
