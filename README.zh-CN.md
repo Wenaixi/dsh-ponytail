@@ -58,7 +58,7 @@ stop ponytail        同 off，整句匹配
 
 - **紧凑**是默认视图：单行显示当前会话档位、费用总额与上次（或平均）费用、Agent 用时、轮次数，以及 **审查 / 审计 / 看板 / 详情**。点 **详情** 展开工作条。
 - 展开视图提供 **off / lite / full / ultra** 四档。点击档位会像普通用户一样在当前会话提交 `/ponytail <mode>`，与 Ponytail 的 Claude Code band 一致：切换过程留在对话里，并且仍由 Ponytail 自己的命令处理器作为唯一逻辑来源。`ctx.remote.ponytail.sessionMode` 只用于读取当前档位；全局默认档仍由配置面板管理。**复制**复制最后一条助手回复。**审查 / 审计 / 看板** 在输入框为空且空闲时分别运行 `/ponytail-review`、`/ponytail-audit`、`/ponytail-gain`。有草稿、附件或正在运行时档位与快捷操作按钮都会禁用，点击不会覆盖输入；禁用原因保留在各按钮的 tooltip 里，不再额外显示提示行，也不会挤动布局。**压缩**只收起为紧凑视图，不会发送 `/compact`，也不会改动输入框。
-- **Token** 与 **Agent 用时** 来自 `tokenUsage`、`sessionStats` 会话投影；Agent 用时是模型与工具实际耗时之和，并按已完成轮次取平均。**费用**、迷你趋势图及紧凑视图里的费用读数使用当前模型提供方的可选逐轮费用投影（`commandCodeTurnCost`）；CommandCode 提供方会直接给出美元估算，不需要额外安装费用插件。若当前提供方不提供费用投影，费用区自动隐藏。趋势图直接绘制最近 24 个已计价轮次。
+- **Token** 与 **Agent 用时** 来自 `tokenUsage`、`sessionStats` 会话投影；Agent 用时是模型与工具实际耗时之和，并按已完成轮次取平均。**费用**、迷你趋势图及紧凑视图里的费用读数优先使用当前模型提供方的原生逐轮费用投影（`commandCodeTurnCost`）；若该投影不存在，则用内置美元费率按提供方上报的 token 桶为直连 DeepSeek API 与 OpenCode 模型估算费用，趋势图使用各轮 assistant 用量绘制最近 24 个已计价轮次。既无原生投影、也无已知模型费率时费用区自动隐藏，无需额外安装费用插件。
 - **测试** 读取当前对话里最近一次已完成的 Shell 测试运行摘要（支持 Node test runner、Vitest、Jest、pytest、Cargo、Go、dotnet、Mocha）。通过数显示为绿色，失败或非零退出显示为红色；测试后若又有文件编辑工具执行，则提示需要重新运行。没有测试结果时该栏隐藏；存在测试结果时，紧凑视图用它替代轮次数。
 
 ### 零缓存破坏架构

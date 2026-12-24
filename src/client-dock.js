@@ -46,6 +46,102 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
     return "$" + (n >= 100 ? n.toFixed(0) : n.toFixed(2));
   }
 
+  // Published standard rates in USD per 1M tokens; used only when the active
+  // provider exposes no native per-turn cost projection (direct DeepSeek API
+  // and OpenCode). Peak/off-peak variants use their standard base rate.
+  const DEEPSEEK_DIRECT_RATES = {
+    "deepseek-flash": { input: 0.15, cacheRead: 0.003, output: 0.6 },
+    "deepseek-v4.1-flash": { input: 0.15, cacheRead: 0.003, output: 0.6 },
+    "deepseek-v4-flash": { input: 0.15, cacheRead: 0.003, output: 0.6 },
+    "deepseek-chat": { input: 0.15, cacheRead: 0.003, output: 0.6 },
+    "deepseek-v4-pro": { input: 0.66, cacheRead: 0.022, output: 1.98 },
+    "deepseek-reasoner": { input: 0.66, cacheRead: 0.022, output: 1.98 },
+  };
+  const OPENCODE_GO_RATES = {
+    "deepseek-v4.1-flash": { input: 0.15, cacheRead: 0.003, output: 0.6 },
+    "deepseek-v4-pro": { input: 0.66, cacheRead: 0.022, output: 1.98 },
+    "deepseek-v4-flash": { input: 0.15, cacheRead: 0.003, output: 0.6 },
+    "deepseek-v4-flash-vision-exp": { input: 0.15, cacheRead: 0.003, output: 0.6 },
+    "glm-5.3": { input: 1.4, cacheRead: 0.26, output: 4.4 },
+    "glm-5.3-flash": { input: 0.15, cacheRead: 0.03, output: 0.5 },
+    "glm-5.4": { input: 1.4, cacheRead: 0.26, output: 4.4 },
+    "kimi-k3": { input: 3.0, cacheRead: 0.3, output: 15.0 },
+    "kimi-k2.7-code": { input: 0.95, cacheRead: 0.19, output: 4.0 },
+    "minimax-m3": { input: 0.3, cacheRead: 0.06, output: 1.2 },
+    "minimax-m4": { input: 0.8, cacheRead: 0.05, output: 3.1 },
+    "gemini-4-argon": { input: 4.0, cacheRead: 0.2, output: 20.0 },
+    "gemini-4-argon-contributor": { input: 4.0, cacheRead: 0.2, output: 20.0 },
+    "qwen3.8-max": { input: 2.0, cacheRead: 0.25, cacheWrite: 2.5, output: 6.0 },
+    "qwen3.8-flash": { input: 0.15, cacheRead: 0.016, cacheWrite: 0.2, output: 0.47 },
+    "hy4": { input: 0.834, cacheRead: 0.042, output: 2.501 },
+    "hy4-flash": { input: 0.07, cacheRead: 0.003, output: 0.281 },
+  };
+  const OPENCODE_ZEN_RATES = {
+    "deepseek-v4.1-flash": { input: 0.12, cacheRead: 0.0024, output: 0.48 },
+    "deepseek-v4-pro": { input: 1.74, cacheRead: 0.145, output: 3.48 },
+    "deepseek-v4-flash": { input: 0.14, cacheRead: 0.028, output: 0.28 },
+    "deepseek-v4-flash-vision-exp": { input: 0.14, cacheRead: 0.028, output: 0.28 },
+    "glm-5.3": { input: 0.56, cacheRead: 0.104, output: 1.76 },
+    "glm-5.3-flash": { input: 0.15, cacheRead: 0.03, output: 0.5 },
+    "kimi-k3": { input: 3.0, cacheRead: 0.3, output: 15.0 },
+    "minimax-m3": { input: 0.3, cacheRead: 0.06, output: 1.2 },
+    "claude-sonnet-5-5": { input: 2.0, cacheRead: 0.1, cacheWrite: 2.5, output: 10.0 },
+  };
+  const FALLBACK_RATE_TABLES = {
+    "deepseek-official": DEEPSEEK_DIRECT_RATES,
+    "deepseek-account": DEEPSEEK_DIRECT_RATES,
+    "deepseek": DEEPSEEK_DIRECT_RATES,
+    "opencode-go": OPENCODE_GO_RATES,
+    "opencode-zen": OPENCODE_ZEN_RATES,
+  };
+
+  function normalizedModelId(model) {
+    const lower = String(model || "").trim().toLowerCase();
+    const bare = lower.includes("/") ? lower.slice(lower.lastIndexOf("/") + 1) : lower;
+    return bare.replace(/:.*$/, "");
+  }
+
+  function fallbackRateFor(selection) {
+    if (!selection || typeof selection !== "object") return null;
+    const provider = String(selection.provider || "").trim().toLowerCase();
+    if (!provider) return null;
+    let table = FALLBACK_RATE_TABLES[provider];
+    if (!table && provider.includes("deepseek")) table = DEEPSEEK_DIRECT_RATES;
+    else if (!table && provider.includes("opencode-zen")) table = OPENCODE_ZEN_RATES;
+    else if (!table && provider.includes("opencode")) table = OPENCODE_GO_RATES;
+    if (!table) return null;
+    const model = normalizedModelId(selection.model);
+    return table[model] || (provider.includes("opencode") && !provider.includes("go") ? OPENCODE_GO_RATES[model] : null) || null;
+  }
+
+  function priceUsageTokens(tokens, rate) {
+    const uncached = number(tokens && tokens.uncachedInputTokens);
+    const cacheRead = number(tokens && tokens.cacheReadTokens);
+    const cacheWrite = number(tokens && tokens.cacheWriteTokens);
+    const output = number(tokens && tokens.outputTokens);
+    const writeRate = typeof rate.cacheWrite === "number" ? rate.cacheWrite : rate.input;
+    return (uncached * rate.input + cacheRead * rate.cacheRead + cacheWrite * writeRate + output * rate.output) / 1000000;
+  }
+
+  function collectAssistantTurnCosts(nodes, rate) {
+    const byTurn = new Map();
+    if (!Array.isArray(nodes)) return [];
+    for (const node of nodes) {
+      if (!node || node.kind !== "assistant" || !node.usage || typeof node.usage !== "object") continue;
+      if (typeof node.turn !== "number" || !Number.isFinite(node.turn)) continue;
+      const usage = node.usage;
+      const row = byTurn.get(node.turn) || { uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 };
+      row.uncachedInputTokens += number(usage.inputTokens !== undefined ? usage.inputTokens : usage.uncachedInputTokens);
+      row.cacheReadTokens += number(usage.cacheReadTokens);
+      row.cacheWriteTokens += number(usage.cacheWriteTokens);
+      row.outputTokens += number(usage.outputTokens);
+      byTurn.set(node.turn, row);
+    }
+    return Array.from(byTurn.keys()).sort(function (a, b) { return a - b; }).map(function (turn) {
+      return { turn: turn, amount: priceUsageTokens(byTurn.get(turn), rate) };
+    });
+  }
+
   const ANSI_PATTERN = /\u001b\[[0-?]*[ -/]*[@-~]/g;
   const TEST_COMMAND = /(?:^|[\s;&|])(?:(?:pnpm|npm|yarn|bun|npx)\s+(?:run\s+)?(?:test|tests|verify|spec|check)\b|\b(?:vitest|jest|pytest|mocha|ava|tap)\b|(?:cargo|go|dotnet|mvn|gradle|make)\s+(?:test|verify|check)\b|node\s+--test\b|node\s+\S*(?:test|spec)\S*)/i;
   const CHANGE_TOOLS = new Set(["apply_patch", "write", "edit", "delete", "move", "create_file", "str_replace_editor"]);
@@ -241,6 +337,7 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
     const stats = props.useProjection("sessionStats") || null;
     const usage = props.useProjection("tokenUsage") || null;
     const turnCosts = props.useProjection("commandCodeTurnCost") || null;
+    const modelSelection = props.useProjection("modelSelection") || null;
     const nodes = props.useChat(function (snapshot) {
       return snapshot && snapshot.legacy && snapshot.legacy.nodes ? snapshot.legacy.nodes : EMPTY_LIST;
     }) || EMPTY_LIST;
@@ -261,20 +358,28 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
     const tokenTotal = usage
       ? Math.max(0, number(usage.uncachedInputTokens) + number(usage.cacheReadTokens) + number(usage.cacheWriteTokens) + number(usage.outputTokens))
       : 0;
-    const costEntries = [];
+    const nativeCostEntries = [];
     if (turnCosts && typeof turnCosts === "object" && !Array.isArray(turnCosts)) {
       for (const key of Object.keys(turnCosts)) {
         const turn = Number(key);
         const amount = turnCosts[key];
         if (Number.isFinite(turn) && typeof amount === "number" && Number.isFinite(amount) && amount >= 0) {
-          costEntries.push({ turn: turn, amount: amount });
+          nativeCostEntries.push({ turn: turn, amount: amount });
         }
       }
     }
-    costEntries.sort(function (left, right) { return left.turn - right.turn; });
-    const totalCost = costEntries.length > 0
-      ? costEntries.reduce(function (sum, item) { return sum + item.amount; }, 0)
+    nativeCostEntries.sort(function (left, right) { return left.turn - right.turn; });
+    const nativeTotalCost = nativeCostEntries.length > 0
+      ? nativeCostEntries.reduce(function (sum, item) { return sum + item.amount; }, 0)
       : null;
+    const selection = modelSelection && typeof modelSelection === "object"
+      ? (modelSelection.lastUsed || modelSelection.pending)
+      : null;
+    const fallbackRate = fallbackRateFor(selection);
+    const fallbackTotalCost = usage && fallbackRate ? priceUsageTokens(usage, fallbackRate) : null;
+    const useFallbackCost = nativeTotalCost === null && fallbackTotalCost !== null;
+    const costEntries = useFallbackCost ? collectAssistantTurnCosts(nodes, fallbackRate) : nativeCostEntries;
+    const totalCost = useFallbackCost ? fallbackTotalCost : nativeTotalCost;
     const lastCost = costEntries.length > 0 ? costEntries[costEntries.length - 1].amount : null;
     const costHistory = costEntries.slice(-HISTORY_LIMIT).map(function (item) { return item.amount; });
 

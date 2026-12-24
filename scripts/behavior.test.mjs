@@ -8594,6 +8594,30 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   const testsCrashed = render(baseProps)
   assert.equal(find(testsCrashed.tree, 'data-test-state', 'fail').props['data-test-passed'], '0')
   assert.equal(find(testsCrashed.tree, 'data-test-state', 'fail').props['data-test-failed'], '1', '无测试摘要但非零退出的测试命令按失败处理')
+
+  // Provider-native CommandCode projection is absent: direct DeepSeek/OpenCode
+  // sessions price their token buckets with the built-in fallback table.
+  chatNodes.push(
+    { kind: 'assistant', turn: 5, usage: { inputTokens: 100000, cacheReadTokens: 0, outputTokens: 100000 }, blocks: [] },
+    { kind: 'assistant', turn: 6, usage: { inputTokens: 100000, cacheReadTokens: 0, outputTokens: 200000 }, blocks: [] },
+  )
+  projections.commandCodeTurnCost = null
+  projections.modelSelection = { lastUsed: { provider: 'deepseek-official', model: 'deepseek-flash' } }
+  projections.tokenUsage = { uncachedInputTokens: 1000000, cacheReadTokens: 2000000, cacheWriteTokens: 0, outputTokens: 500000 }
+  const deepseekFallback = render(baseProps)
+  const deepseekCost = find(deepseekFallback.tree, 'data-stat', 'cost')
+  assert.ok(deepseekCost, '直连 DeepSeek API 无 CommandCode 投影时仍显示费用')
+  assert.ok(textOf(deepseekCost).includes('$0.46'), '输入/缓存/输出桶按 DeepSeek 费率计价')
+  assert.ok(textOf(deepseekCost).includes('last $0.14 · ø $0.08'), '直连 DeepSeek 的最近一轮与平均费用由 token 投影推算')
+
+  projections.modelSelection = { lastUsed: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' } }
+  projections.tokenUsage = { uncachedInputTokens: 1000000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 1000000 }
+  const opencodeFallback = render(baseProps)
+  assert.ok(textOf(find(opencodeFallback.tree, 'data-stat', 'cost')).includes('$0.75'), 'OpenCode Go 按内置费率回退计价')
+
+  projections.modelSelection = { lastUsed: { provider: 'deepseek-official', model: 'unknown-model' } }
+  const unpricedFallback = render(baseProps)
+  assert.equal(find(unpricedFallback.tree, 'data-stat', 'cost'), null, '未知模型无价格时隐藏费用区')
 })
 
 test('C-R3 #04: verify locale 正向消费键契约独立于当前字典，双册同删必红', async () => {
