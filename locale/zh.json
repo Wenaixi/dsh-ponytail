@@ -43,7 +43,6 @@
   "dock.tests": "测试",
   "dock.testsAfterChange": "最近改动后",
   "dock.testsFailed": "{n} 项失败",
-  "dock.testsNone": "暂无测试",
   "dock.testsPassed": "{n} 项通过",
   "dock.testsStale": "改动后待重跑",
   "dock.tokens": "Token",

@@ -273,12 +273,6 @@
   color: var(--dsw-alias-state-warn-primary);
 }
 
-.pt-dock-tests .pt-dock-value.is-none {
-  color: var(--dsw-alias-label-secondary);
-  font-size: 18px;
-  font-weight: 500;
-}
-
 .pt-dock-sub {
   font-variant-numeric: tabular-nums;
 }
