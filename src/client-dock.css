@@ -173,7 +173,7 @@
 .pt-dock-action:disabled {
   color: var(--dsw-alias-label-secondary);
   opacity: 0.45;
-  cursor: not-allowed;
+  cursor: default;
 }
 
 .pt-dock-action:active:not(:disabled) {
@@ -195,22 +195,6 @@
 .pt-dock-action:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 2px;
-}
-
-.pt-dock-hint {
-  margin: 8px 0 0;
-  height: 16px;
-  overflow: hidden;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  visibility: hidden;
-}
-
-.pt-dock-hint.is-visible {
-  visibility: visible;
 }
 
 .pt-dock-stats {
