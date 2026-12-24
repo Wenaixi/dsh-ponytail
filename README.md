@@ -52,6 +52,14 @@ Persisted defaults accept `off`, `lite`, `full`, and `ultra`. `review` is a temp
 
 Intensity levels reset on each new session according to `env > Profile patch > fallback full`. Therefore, `/ponytail <level>` is session-scoped. To persist across restarts and new sessions, use `/ponytail default <level>`. `PONYTAIL_DEFAULT_MODE` is captured once when the plugin is applied; changing or removing it at runtime takes effect after the profile is reloaded or the host restarted. Profile patch values are read live when the settings service reports changes.
 
+### Composer dock strip
+
+The plugin adds a compact strip above the composer (`conversation.input.dock`, id `ponytail-qstrip`):
+
+- **off / lite / full / ultra** switch the current session only, through `ctx.remote.ponytail.sessionMode` and `setSessionMode`. The profile-wide default stays under the settings panel.
+- **Copy** copies the last assistant reply. **Review**, **Audit**, **Board**, and **Compact** run `/ponytail-review`, `/ponytail-audit`, `/ponytail-gain`, and `/compact` when the composer is empty and idle. They are disabled while a draft or attachments exist or a turn is running, so a click never discards input; the reason is shown under the controls.
+- **tokens** and **agent time** come from the `tokenUsage` and `sessionStats` session projections; agent time is model plus tool wall time, averaged per completed turn. **cost** and its sparkline appear when a `costUsage` projection is available (for example from `dsh-cost-meter`). Core DSH has no pricing data, so the cost block is hidden without such a plugin. The sparkline accumulates completed-turn cost deltas while the strip is mounted.
+
 ### Zero Cache Miss Architecture
 
 For an activated session with the main `ponytail` skill enabled, switching intensity levels within the session or updating global default configurations keeps the top-level SystemPrompt baseline **strictly byte-identical and static**.
