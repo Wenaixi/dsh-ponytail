@@ -44,6 +44,10 @@ export interface PonytailRemoteSnapshot {
 }
 export interface PonytailRemoteDeps {
     snapshot(): PonytailRemoteSnapshot;
+    /** Effective level of one Session (`off` when inactive). */
+    sessionMode(sessionId: string): string;
+    /** Switch one Session's level; returns the effective level after the write. */
+    setSessionMode(sessionId: string, mode: string): string;
 }
 /**
  * 远程服务：只暴露 snapshot 一个只读端点。
@@ -58,5 +62,7 @@ export declare class PonytailRemote extends TypertRemoteService {
     private readonly deps;
     constructor(ctx: Context, deps: PonytailRemoteDeps);
     snapshot(): PonytailRemoteSnapshot;
+    sessionMode(sessionId: string): string;
+    setSessionMode(sessionId: string, mode: string): string;
 }
 //# sourceMappingURL=ponytail-remote.d.ts.map

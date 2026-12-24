@@ -52,6 +52,14 @@ stop ponytail        同 off，整句匹配
 
 每次新会话启动时，强度会按 `env > Profile 补丁 > 内置兜底 full` 这条链重新确定，所以 `/ponytail <档>` 只在当前会话里有效。想让设置在重启和新会话之后依然保留，请用 `/ponytail default <档>`。`PONYTAIL_DEFAULT_MODE` 在插件 `apply` 时捕获一次，运行期修改或删除要等 profile 重载或宿主重启后才生效；profile 补丁值在 settings 服务报告变化时实时读取。
 
+### 输入区常驻工作条
+
+插件在输入框上方增加一条紧凑工作条（`conversation.input.dock`，id 为 `ponytail-qstrip`）：
+
+- **off / lite / full / ultra** 只切换当前会话，走 `ctx.remote.ponytail.sessionMode` 与 `setSessionMode`；全局默认档仍由配置面板管理。
+- **复制**复制最后一条助手回复。**审查 / 审计 / 看板 / 压缩** 在输入框为空且空闲时分别运行 `/ponytail-review`、`/ponytail-audit`、`/ponytail-gain`、`/compact`。有草稿、附件或正在运行时这些按钮会禁用，点击不会覆盖输入；禁用原因会显示在控件下方。
+- **Token** 与 **Agent 用时** 来自 `tokenUsage`、`sessionStats` 会话投影；Agent 用时是模型与工具实际耗时之和，并按已完成轮次取平均。**费用** 及迷你趋势图依赖 `costUsage` 投影（例如安装 `dsh-cost-meter` 后提供），核心 DSH 不带价格数据，未安装时费用区自动隐藏。趋势图只累计工作条挂载期间观察到的已完成轮次费用增量。
+
 ### 零缓存破坏架构
 
 对已激活且主技能 `ponytail` 处于启用状态的会话，在会话进行中切换强度或者修改全局默认配置时，顶层系统提示词基线保持**逐字节完全相同，不带任何变化**。

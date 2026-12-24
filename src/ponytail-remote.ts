@@ -62,6 +62,10 @@ export interface PonytailRemoteSnapshot {
 
 export interface PonytailRemoteDeps {
   snapshot(): PonytailRemoteSnapshot
+  /** Effective level of one Session (`off` when inactive). */
+  sessionMode(sessionId: string): string
+  /** Switch one Session's level; returns the effective level after the write. */
+  setSessionMode(sessionId: string, mode: string): string
 }
 
 /**
@@ -84,5 +88,15 @@ export class PonytailRemote extends TypertRemoteService {
   @Remote('snapshot')
   snapshot(): PonytailRemoteSnapshot {
     return this.deps.snapshot()
+  }
+
+  @Remote('sessionMode')
+  sessionMode(sessionId: string): string {
+    return this.deps.sessionMode(sessionId)
+  }
+
+  @Remote('setSessionMode')
+  setSessionMode(sessionId: string, mode: string): string {
+    return this.deps.setSessionMode(sessionId, mode)
   }
 }

@@ -1,0 +1,338 @@
+// Composer dock strip: Session mode + quick actions + Session readings.
+// Inlined into the generated lib/client.js factory by scripts/build-client.mjs.
+function createPonytailDock(React, e, getT, DOCK_CSS) {
+  const MODES = [
+    { id: "off", key: "dock.mode.off" },
+    { id: "lite", key: "dock.mode.lite" },
+    { id: "full", key: "dock.mode.full" },
+    { id: "ultra", key: "dock.mode.ultra" },
+  ];
+  const COMMANDS = [
+    { id: "review", key: "dock.action.review", command: "/ponytail-review" },
+    { id: "audit", key: "dock.action.audit", command: "/ponytail-audit" },
+    { id: "board", key: "dock.action.board", command: "/ponytail-gain" },
+    { id: "compact", key: "dock.action.compact", command: "/compact" },
+  ];
+  const HISTORY_LIMIT = 24;
+  const EMPTY_LIST = [];
+
+  function number(value) {
+    return typeof value === "number" && Number.isFinite(value) ? value : 0;
+  }
+
+  function normalizeMode(mode) {
+    return MODES.some(function (item) { return item.id === mode; }) ? mode : null;
+  }
+
+  function compactTokens(value) {
+    const n = number(value);
+    if (n >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+    if (n >= 1000) return (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, "") + "k";
+    return String(Math.round(n));
+  }
+
+  function compactDuration(ms) {
+    const totalSeconds = Math.max(0, Math.round(number(ms) / 1000));
+    if (totalSeconds < 60) return totalSeconds + "s";
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    if (minutes < 60) return minutes + "m " + (seconds < 10 ? "0" : "") + seconds + "s";
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return hours + "h " + (rest < 10 ? "0" : "") + rest + "m";
+  }
+
+  function compactCost(value) {
+    const n = Math.max(0, number(value));
+    return "$" + (n >= 100 ? n.toFixed(0) : n.toFixed(2));
+  }
+
+  function lastAssistantText(nodes) {
+    if (!Array.isArray(nodes)) return "";
+    for (let i = nodes.length - 1; i >= 0; i -= 1) {
+      const node = nodes[i];
+      if (!node || node.kind !== "assistant" || !Array.isArray(node.blocks)) continue;
+      const parts = [];
+      for (const block of node.blocks) {
+        if (block && block.kind === "text" && typeof block.text === "string" && block.text.trim() !== "") {
+          parts.push(block.text);
+        }
+      }
+      if (parts.length > 0) return parts.join("\n\n");
+    }
+    return "";
+  }
+
+  function Sparkline(props) {
+    const values = Array.isArray(props.values) ? props.values : EMPTY_LIST;
+    if (values.length === 0) {
+      return e("div", { className: "pt-dock-spark is-empty", "aria-hidden": "true" },
+        e("span", { className: "pt-dock-spark-idle" }));
+    }
+    let max = 1e-9;
+    for (const value of values) {
+      if (number(value) > max) max = value;
+    }
+    return e("div", { className: "pt-dock-spark", "aria-hidden": "true" },
+      values.map(function (value, index) {
+        const ratio = Math.max(0, Math.min(1, number(value) / max));
+        return e("span", {
+          key: index,
+          className: index === values.length - 1 ? "is-last" : undefined,
+          style: { height: (4 + ratio * 30).toFixed(1) + "px" },
+        });
+      }));
+  }
+
+  return function PonytailDock(props) {
+    const T = getT();
+    const { useState, useEffect, useMemo, useRef } = React;
+    const sessionId = props.sessionId;
+    const input = props.input || {};
+    const session = props.session || {};
+    const inputActions = props.inputActions;
+
+    const stats = props.useProjection("sessionStats") || null;
+    const usage = props.useProjection("tokenUsage") || null;
+    const costUsage = props.useProjection("costUsage") || null;
+    const nodes = props.useChat(function (snapshot) {
+      return snapshot && snapshot.legacy && snapshot.legacy.nodes ? snapshot.legacy.nodes : EMPTY_LIST;
+    }) || EMPTY_LIST;
+    const running = typeof props.useSession === "function"
+      ? props.useSession(function (snapshot) { return snapshot && snapshot.running === true; })
+      : session.running === true;
+
+    const [mode, setMode] = useState(null);
+    const [modeBusy, setModeBusy] = useState(false);
+    const [modeError, setModeError] = useState(false);
+    const [feedback, setFeedback] = useState(null);
+    const [costHistory, setCostHistory] = useState(EMPTY_LIST);
+    const modeGen = useRef(0);
+    const loadGen = useRef(0);
+    const modeBusyRef = useRef(false);
+    const modeSession = useRef(null);
+    const costTrack = useRef({ sessionId: null, ready: false, turns: 0, cost: null, pending: 0 });
+
+    const turns = stats && Number.isFinite(stats.turns) ? Math.max(0, Math.round(stats.turns)) : 0;
+    const agentMs = stats ? Math.max(0, number(stats.llmMs) + number(stats.toolMs)) : 0;
+    const tokenTotal = usage
+      ? Math.max(0, number(usage.uncachedInputTokens) + number(usage.cacheReadTokens) + number(usage.cacheWriteTokens) + number(usage.outputTokens))
+      : 0;
+    const totalCost = costUsage && Number.isFinite(costUsage.cost) ? Math.max(0, costUsage.cost) : null;
+
+    const lastReply = useMemo(function () { return lastAssistantText(nodes); }, [nodes]);
+
+    function flash(message) {
+      setFeedback({ text: message, token: Date.now() });
+    }
+
+    useEffect(function () {
+      if (feedback === null) return undefined;
+      const timer = setTimeout(function () { setFeedback(null); }, 2200);
+      return function () { clearTimeout(timer); };
+    }, [feedback]);
+
+    useEffect(function () {
+      const changed = modeSession.current !== sessionId;
+      if (changed) {
+        modeSession.current = sessionId;
+        modeGen.current += 1;
+        modeBusyRef.current = false;
+        setModeBusy(false);
+        setMode(null);
+        setModeError(false);
+      }
+      if (!sessionId || !props.remoteReady || typeof props.loadSessionMode !== "function") {
+        if (changed && !props.remoteReady) setModeError(true);
+        return undefined;
+      }
+      if (modeBusyRef.current) return undefined;
+      const token = ++loadGen.current;
+      const gen = modeGen.current;
+      Promise.resolve(props.loadSessionMode(sessionId)).then(function (next) {
+        if (token === loadGen.current && gen === modeGen.current) {
+          setMode(normalizeMode(next));
+          setModeError(false);
+        }
+      }, function () {
+        if (token === loadGen.current && gen === modeGen.current) {
+          if (changed) setMode(null);
+          setModeError(true);
+          flash(T("dock.modeFailed"));
+        }
+      });
+      return function () {
+        if (token === loadGen.current) loadGen.current += 1;
+      };
+    }, [sessionId, running, turns]);
+
+    useEffect(function () {
+      let track = costTrack.current;
+      if (track.sessionId !== sessionId) {
+        track = costTrack.current = { sessionId: sessionId, ready: false, turns: 0, cost: null, pending: 0 };
+        setCostHistory(EMPTY_LIST);
+      }
+      if (stats === null || totalCost === null) return;
+      if (!track.ready) {
+        track.ready = true;
+        track.turns = turns;
+        track.cost = totalCost;
+        track.pending = 0;
+        return;
+      }
+      if (turns < track.turns || totalCost < track.cost - 1e-9) {
+        costTrack.current = { sessionId: sessionId, ready: true, turns: turns, cost: totalCost, pending: 0 };
+        setCostHistory(EMPTY_LIST);
+        return;
+      }
+      const delta = totalCost - track.cost;
+      if (turns > track.turns) {
+        const bar = track.pending + delta;
+        track.turns = turns;
+        track.cost = totalCost;
+        track.pending = 0;
+        setCostHistory(function (previous) { return previous.concat([bar]).slice(-HISTORY_LIMIT); });
+      } else if (delta > 0) {
+        track.cost = totalCost;
+        track.pending += delta;
+      }
+    }, [sessionId, stats, turns, totalCost]);
+
+    function chooseMode(next) {
+      if (modeBusyRef.current || !sessionId || !props.remoteReady || next === mode) return;
+      modeGen.current += 1;
+      loadGen.current += 1;
+      const gen = modeGen.current;
+      modeBusyRef.current = true;
+      setModeBusy(true);
+      setModeError(false);
+      Promise.resolve(props.setSessionMode(sessionId, next)).then(function (applied) {
+        if (gen !== modeGen.current) return;
+        setMode(normalizeMode(applied) || next);
+      }, function () {
+        if (gen === modeGen.current) flash(T("dock.modeFailed"));
+      }).then(function () {
+        if (gen === modeGen.current) {
+          modeBusyRef.current = false;
+          setModeBusy(false);
+        }
+      });
+    }
+
+    function runCommand(command) {
+      if (!inputActions || blockedReason !== null) return;
+      inputActions.setDraft(command);
+      inputActions.submit();
+    }
+
+    function copyReply() {
+      if (!lastReply) return;
+      if (typeof navigator === "undefined" || !navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        flash(T("dock.copyFailed"));
+        return;
+      }
+      Promise.resolve(navigator.clipboard.writeText(lastReply)).then(function () {
+        flash(T("dock.copied"));
+      }, function () {
+        flash(T("dock.copyFailed"));
+      });
+    }
+
+    const busy = running || (input.phase !== undefined && input.phase !== "plain");
+    const hasAttachments = Array.isArray(input.attachmentIds) && input.attachmentIds.length > 0;
+    const hasDraft = String(input.draft || "").trim().length > 0 || hasAttachments;
+    const blockedReason = busy ? T("dock.wait") : hasDraft ? T("dock.clearDraft") : null;
+    const lastCost = costHistory.length > 0 ? costHistory[costHistory.length - 1] : null;
+    const avgCost = totalCost !== null && turns > 0 ? totalCost / turns : null;
+    const turnText = turns > 0 ? (turns === 1 ? T("dock.oneTurn") : T("dock.turns", { n: turns })) : T("dock.noTurns");
+    let costCaption = T("dock.noTurns");
+    if (avgCost !== null) {
+      costCaption = lastCost !== null && lastCost > 0
+        ? T("dock.costLastAvg", { last: compactCost(lastCost), avg: compactCost(avgCost) })
+        : T("dock.costAvg", { avg: compactCost(avgCost) });
+    }
+    const timeCaption = turns > 0 ? T("dock.avgTurn", { time: compactDuration(agentMs / turns) }) : T("dock.noTurns");
+    const modeDisabled = modeBusy || !props.remoteReady;
+    const disabledModeTitle = !props.remoteReady || modeError
+      ? T("dock.modeUnavailable")
+      : modeBusy ? T("dock.modeBusy") : "";
+
+    const statNodes = [];
+    if (totalCost !== null) {
+      statNodes.push(
+        e("div", { key: "cost", className: "pt-dock-stat pt-dock-cost", "data-stat": "cost" },
+          e("span", { className: "pt-dock-label" }, T("dock.cost")),
+          e("span", { className: "pt-dock-value" }, compactCost(totalCost)),
+          e("span", { className: "pt-dock-sub", title: costCaption }, costCaption)),
+        e("div", { key: "spark", className: "pt-dock-spark-wrap" }, e(Sparkline, { values: costHistory })),
+        e("span", { key: "rule-1", className: "pt-dock-rule", "aria-hidden": "true" }),
+      );
+    }
+    statNodes.push(
+      e("div", { key: "tokens", className: "pt-dock-stat pt-dock-tokens", "data-stat": "tokens" },
+        e("span", { className: "pt-dock-label" }, T("dock.tokens")),
+        e("span", { className: "pt-dock-value" }, compactTokens(tokenTotal)),
+        e("span", { className: "pt-dock-sub", title: turnText }, turnText)),
+    );
+    if (statNodes.length > 0) statNodes.push(e("span", { key: "rule-2", className: "pt-dock-rule", "aria-hidden": "true" }));
+    statNodes.push(
+      e("div", { key: "time", className: "pt-dock-stat pt-dock-time", "data-stat": "time" },
+        e("span", { className: "pt-dock-label" }, T("dock.agentTime")),
+        e("span", { className: "pt-dock-value" }, compactDuration(agentMs)),
+        e("span", { className: "pt-dock-sub", title: timeCaption }, timeCaption)),
+    );
+
+    return e(React.Fragment, null,
+      e("style", { key: "style" }, DOCK_CSS),
+      e("section", {
+        className: "pt-dock",
+        "data-ponytail-dock": "",
+        "data-session-mode": mode || "",
+        "aria-label": T("dock.label"),
+      },
+        e("div", { className: "pt-dock-top" },
+          e("div", { className: "pt-dock-modes", role: "group", "aria-label": T("dock.modeGroup") },
+            MODES.map(function (item) {
+              const id = item.id;
+              const label = T(item.key);
+              return e("button", {
+                key: id,
+                type: "button",
+                className: "pt-dock-mode",
+                "data-mode": id,
+                "aria-pressed": mode === id,
+                disabled: modeDisabled,
+                title: disabledModeTitle || T("dock.modeTitle", { mode: label }),
+                onClick: function () { chooseMode(id); },
+              }, label);
+            })),
+          e("div", { className: "pt-dock-actions", role: "group", "aria-label": T("dock.actionsGroup") },
+            e("button", {
+              type: "button",
+              className: "pt-dock-action",
+              "data-action": "copy",
+              disabled: lastReply.length === 0,
+              title: lastReply.length > 0 ? T("dock.copyTitle") : T("dock.nothingToCopy"),
+              onClick: copyReply,
+            }, T("dock.action.copy")),
+            COMMANDS.map(function (item) {
+              return e("button", {
+                key: item.id,
+                type: "button",
+                className: "pt-dock-action",
+                "data-action": item.id,
+                disabled: blockedReason !== null,
+                title: blockedReason !== null ? blockedReason : T("dock.runCommand", { command: item.command }),
+                onClick: function () { runCommand(item.command); },
+              }, T(item.key));
+            }))),
+        blockedReason !== null ? e("p", { className: "pt-dock-hint" }, blockedReason) : null,
+        e("div", { className: "pt-dock-stats" }, statNodes),
+        e("div", {
+          className: "pt-dock-feedback" + (feedback !== null ? " is-visible" : ""),
+          role: "status",
+          "aria-live": "polite",
+        }, feedback !== null ? feedback.text : ""),
+      ));
+  };
+}

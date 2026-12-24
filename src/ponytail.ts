@@ -610,6 +610,18 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
           skills: readSkillMeta(skillLang),
         }
       },
+      sessionMode: (sessionId) => state.getSession(sessionId).effectiveMode ?? 'off',
+      setSessionMode: (sessionId, mode) => {
+        if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+          throw new Error('sessionId must be a non-empty string')
+        }
+        const normalized = normalizeMode(mode)
+        if (normalized === null) {
+          throw new Error(`invalid mode: ${String(mode)}`)
+        }
+        state.setSessionMode(sessionId, normalized === 'off' ? null : normalized)
+        return state.getSession(sessionId).effectiveMode ?? 'off'
+      },
     })
   } else {
     ctx.logger.debug('[ponytail] 宿主无 ctx.plugin，远程快照通道未挂载（优先级面板将降级）')
