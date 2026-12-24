@@ -21,6 +21,7 @@ import {
   isShellSafe,
   normalizeMode,
   readVolatile,
+  resolveHostSkillLanguage,
   resolveSkillLang,
   type PonytailConfig,
 } from './ponytail-config.js'
@@ -221,7 +222,7 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
       const described = svc.describe({ redactSecrets: true })
       const rows = Array.isArray(described) ? described : (described as { namespaces?: unknown } | undefined)?.namespaces
       if (!Array.isArray(rows)) {
-        ctx.logger.debug('[ponytail] 宿主语言读取：describe 返回非数组，回退 zh')
+        ctx.logger.debug('[ponytail] 宿主语言读取：describe 返回非数组，改用系统 locale')
         return undefined
       }
       const locale = rows.find(
@@ -232,20 +233,25 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
       ctx.logger.debug('[ponytail] 宿主语言读取：locale=' + String(locale?.ns ?? '缺失') + ' preference=' + String(pref))
       return typeof pref === 'string' ? pref : undefined
     } catch (err: unknown) {
-      ctx.logger.debug('[ponytail] 宿主语言读取失败（回退 zh）：' + String(err))
+      ctx.logger.debug('[ponytail] 宿主语言读取失败（改用系统 locale）：' + String(err))
       return undefined
     }
   }
-  // 技能描述语言的有效值：显式 zh/en 原样；未配置（auto）→ 跟随宿主 locale.preference，
-  // 按主语言子标签对齐（LocaleId 是开放 BCP 47 字符串：en-US / en-GB 都算英文），
-  // 其余一律 zh（中文兜底，与旧默认一致）。每次求值现读不缓存：
+  // 技能描述语言的有效值：显式 zh/en 原样；未配置（auto）→ 宿主 locale.preference，
+  // 缺失时改用系统/ICU locale；只有 zh 主语言子标签选中文，其他语言按 DSH 的英文兜底。
+  // 每次求值现读不缓存：
   // 宿主语言切换后（settings 文档变更 → app-boot/config-reload → invalidate）自然读到新值。
   const effectiveSkillLang = (): 'zh' | 'en' => {
     const setting = resolveSkillLang(readVolatile(resolved.skillDescriptionLang))
     if (setting !== 'auto') return setting
     const pref = hostLocalePreference()
-    const primary = typeof pref === 'string' ? pref.trim().toLowerCase().split('-')[0] : ''
-    return primary === 'en' ? 'en' : 'zh'
+    let systemLocale: string | undefined
+    try {
+      systemLocale = Intl.DateTimeFormat().resolvedOptions().locale
+    } catch {
+      systemLocale = undefined
+    }
+    return resolveHostSkillLanguage(pref, systemLocale)
   }
 
   // profile 目录来自宿主的 profileContext 服务（runProfile 在整棵插件树挂载前 provide，

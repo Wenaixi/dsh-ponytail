@@ -2685,7 +2685,7 @@ test('C16 描述语言: Config 字段无默认值且是 volatile（未配置与�
 })
 
 test('C16 描述语言: resolveSkillLang 纯函数真值表（zh/en 原样，其余一律 auto）', async () => {
-  const { resolveSkillLang } = await import('../lib/ponytail-config.js')
+  const { resolveSkillLang, resolveHostSkillLanguage } = await import('../lib/ponytail-config.js')
   assert.equal(resolveSkillLang(undefined), 'auto')
   assert.equal(resolveSkillLang('zh'), 'zh')
   assert.equal(resolveSkillLang('en'), 'en')
@@ -2695,10 +2695,18 @@ test('C16 描述语言: resolveSkillLang 纯函数真值表（zh/en 原样，其
   // 显式锁定英文会在下一个按类型直接传引用的调用者手里变成「跟随宿主」。
   assert.equal(resolveSkillLang({ get: () => 'en' }), 'en', 'volatile 引用必须解包，不得当成 auto')
   assert.equal(resolveSkillLang({ get: () => 'zh' }), 'zh')
+  assert.equal(resolveHostSkillLanguage(undefined, 'en-US'), 'en', '未配置时英文系统语言 → 英文')
+  assert.equal(resolveHostSkillLanguage(undefined, 'zh-CN'), 'zh', '未配置时中文系统语言 → 中文')
+  assert.equal(resolveHostSkillLanguage('zh-TW', 'en-US'), 'zh', '宿主显式中文优先于系统语言')
+  assert.equal(resolveHostSkillLanguage('en-GB', 'zh-CN'), 'en', '宿主显式英文优先于系统语言')
+  assert.equal(resolveHostSkillLanguage('fr', 'fr-FR'), 'en', '宿主其他语言按 DSH 回退到英文')
+  assert.equal(resolveHostSkillLanguage(undefined, 'ar-EG'), 'en', '不支持的系统语言按 DSH 回退到英文')
+  assert.equal(resolveHostSkillLanguage(undefined, undefined), 'en', '无 locale 信号时回退到英文')
 })
 
 test('C16 宿主语言跟随: 未配置时按 settings.describe 的 locale.preference 对齐，现读不缓存', async () => {
   const { apply } = await import('../lib/ponytail.js')
+  const { resolveHostSkillLanguage } = await import('../lib/ponytail-config.js')
   const { readSkillDescriptions } = await import('../lib/ponytail-remote.js')
   const zhTable = readSkillDescriptions('zh')
   const enTable = readSkillDescriptions('en')
@@ -2724,7 +2732,8 @@ test('C16 宿主语言跟随: 未配置时按 settings.describe 的 locale.prefe
     const list = Array.isArray(rows) ? rows : rows.candidates
     return list.find((c) => c.name === 'ponytail-review').description
   }
-  assert.equal(await pickDesc(), zhTable['ponytail-review'], '宿主未显式选语言 → 中文兜底')
+  const systemLang = resolveHostSkillLanguage(undefined, Intl.DateTimeFormat().resolvedOptions().locale)
+  assert.equal(await pickDesc(), (systemLang === 'zh' ? zhTable : enTable)['ponytail-review'], '宿主未显式选语言 → 跟随系统语言，其他语言回落英文')
   hostPref = 'en'
   assert.equal(await pickDesc(), enTable['ponytail-review'], '宿主显式 English 且本插件未配置 → 跟随为英文（现读不缓存）')
   hostPref = 'en-US'
@@ -2733,6 +2742,8 @@ test('C16 宿主语言跟随: 未配置时按 settings.describe 的 locale.prefe
   assert.equal(await pickDesc(), zhTable['ponytail-review'], 'BCP 47 中文变体 zh-CN 的主语言子标签是 zh → 中文')
   hostPref = 'zh'
   assert.equal(await pickDesc(), zhTable['ponytail-review'], '宿主切回中文 → 未配置语言跟随回中文')
+  hostPref = 'fr'
+  assert.equal(await pickDesc(), enTable['ponytail-review'], '宿主显式非中英语言 → 按 DSH 语言链回退英文')
   assert.equal(typeof handlers['app-boot/config-reload'], 'function', '必须监听 app-boot/config-reload（宿主语言变更后触发技能目录失效）')
   assert.doesNotThrow(() => handlers['app-boot/config-reload'](), 'config-reload 失效回调不得抛错')
   // 显式配置压过宿主：即便宿主是英文，显式 zh 也锁定为中文

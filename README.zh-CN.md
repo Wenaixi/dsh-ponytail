@@ -86,7 +86,7 @@ stop ponytail        同 off，整句匹配
 
 技能正文以上游 DietrichGebert/ponytail 的英文原文为基准，并带有逐技能登记的本地改写（DSH 宿主适配与实测修正）。改写清单维护在 [`docs/upstream-rewrites.md`](https://github.com/Wenaixi/dsh-ponytail/blob/main/docs/upstream-rewrites.md)，由 `scripts/verify.mjs` 断言，上游同步不会悄悄覆盖本地修复。
 
-模型目录和配置表单里看到的描述文字是同一个字符串，具体显示哪种语言由 `skillDescriptionLang` 决定，它有三种状态：显式中文 `zh`、显式英文 `en`、以及未配置的 `auto`。未配置时跟随宿主 `locale.preference` 的设置（选中英文就对齐英文，其他情况一律回落中文）。一旦显式选定，语言就锁定不变。两套描述的真源分别是 `skills/descriptions.zh.json` 和 `skills/descriptions.en.json`，通过 `ctx.remote.ponytail.snapshot()` 实时下发。如果描述文件缺少某一项或整份不可读，该项依次回退到当前语言的内置短描述、技能 `SKILL.md` 的 frontmatter，最后退到技能 id；配置面板与模型目录共用这条回退路径。
+模型目录和配置表单里看到的描述文字是同一个字符串，具体显示哪种语言由 `skillDescriptionLang` 决定，它有三种状态：显式中文 `zh`、显式英文 `en`、以及未配置的 `auto`。未配置时优先跟随宿主显式设置的 `locale.preference`；若未设置，则读取桌面进程的 OS/ICU locale：仅当主语言子标签为 `zh` 时选中文，其余语言一律回落英文，与 DSH 自身的英文兜底保持一致。一旦显式选定，语言就锁定不变。两套描述的真源分别是 `skills/descriptions.zh.json` 和 `skills/descriptions.en.json`，通过 `ctx.remote.ponytail.snapshot()` 实时下发。如果描述文件缺少某一项或整份不可读，该项依次回退到当前语言的内置短描述、技能 `SKILL.md` 的 frontmatter，最后退到技能 id；配置面板与模型目录共用这条回退路径。
 
 ## 配置面板
 
