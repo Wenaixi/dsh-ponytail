@@ -520,12 +520,6 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
                 title: T("dock.compactTitle"),
                 onClick: function () { setCompactView(true); },
               }, T("dock.action.compact")))),
-        compactView ? null : e("p", {
-          className: "pt-dock-hint" + (blockedReason !== null ? " is-visible" : ""),
-          "data-hint-visible": blockedReason !== null ? "true" : "false",
-          "aria-hidden": blockedReason === null ? "true" : undefined,
-          title: blockedReason || undefined,
-        }, blockedReason !== null ? blockedReason : "\u00a0"),
         compactView ? null : e("div", { className: "pt-dock-stats" }, statNodes),
         e("div", {
           className: "pt-dock-feedback" + (feedback !== null ? " is-visible" : ""),
