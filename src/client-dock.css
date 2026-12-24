@@ -82,6 +82,18 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.pt-dock-compact-tests.is-pass {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.pt-dock-compact-tests.is-fail {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.pt-dock-compact-tests.is-stale {
+  color: var(--dsw-alias-state-warn-primary);
+}
+
 .pt-dock-compact-actions {
   display: flex;
   flex: none;
@@ -220,6 +232,10 @@
   flex: 1.1 1 150px;
 }
 
+.pt-dock-tests {
+  flex: 1.05 1 140px;
+}
+
 .pt-dock-label,
 .pt-dock-sub {
   overflow: hidden;
@@ -238,6 +254,24 @@
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.pt-dock-tests .pt-dock-value.is-pass {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.pt-dock-tests .pt-dock-value.is-fail {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.pt-dock-tests .pt-dock-value.is-stale {
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.pt-dock-tests .pt-dock-value.is-none {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 18px;
+  font-weight: 500;
 }
 
 .pt-dock-sub {

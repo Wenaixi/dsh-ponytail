@@ -46,6 +46,153 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
     return "$" + (n >= 100 ? n.toFixed(0) : n.toFixed(2));
   }
 
+  const ANSI_PATTERN = /\u001b\[[0-?]*[ -/]*[@-~]/g;
+  const TEST_COMMAND = /(?:^|[\s;&|])(?:(?:pnpm|npm|yarn|bun|npx)\s+(?:run\s+)?(?:test|tests|verify|spec|check)\b|\b(?:vitest|jest|pytest|mocha|ava|tap)\b|(?:cargo|go|dotnet|mvn|gradle|make)\s+(?:test|verify|check)\b|node\s+--test\b|node\s+\S*(?:test|spec)\S*)/i;
+  const CHANGE_TOOLS = new Set(["apply_patch", "write", "edit", "delete", "move", "create_file", "str_replace_editor"]);
+  const SHELL_TOOLS = new Set(["bash", "shell", "exec", "run_command", "terminal"]);
+
+  function testCounts(line) {
+    const passed = /\b(\d+)\s+(?:passed|passing)\b/.exec(line);
+    const failed = /\b(\d+)\s+(?:failed|failing)\b/.exec(line);
+    return [passed ? Number(passed[1]) : 0, failed ? Number(failed[1]) : 0, passed !== null || failed !== null];
+  }
+
+  function parseTestSummary(text) {
+    const clean = String(text || "").replace(ANSI_PATTERN, "");
+    const nodeLines = clean.match(/^[ \t]*(?:ℹ|#)[ \t]+(?:pass|fail)[ \t]+\d+\b/gm) || [];
+    if (nodeLines.length > 0) {
+      let passed = 0;
+      let failed = 0;
+      for (const line of nodeLines) {
+        const match = /(pass|fail)[ \t]+(\d+)\b/.exec(line);
+        if (match[1] === "pass") passed += Number(match[2]);
+        else failed += Number(match[2]);
+      }
+      return { passed: passed, failed: failed };
+    }
+
+    let passed = 0;
+    let failed = 0;
+    let found = false;
+    const testLines = clean.match(/^[ \t]*Tests?:?[ \t]+(.+)$/gm) || [];
+    for (const line of testLines) {
+      const counts = testCounts(line);
+      if (counts[2]) {
+        passed += counts[0];
+        failed += counts[1];
+        found = true;
+      }
+    }
+    if (found) return { passed: passed, failed: failed };
+
+    const cargoLines = clean.match(/test result: (?:ok|FAILED)\.\s+\d+ passed;\s+\d+ failed/g) || [];
+    for (const line of cargoLines) {
+      const match = /test result: (?:ok|FAILED)\.\s+(\d+) passed;\s+(\d+) failed/.exec(line);
+      passed += Number(match[1]);
+      failed += Number(match[2]);
+      found = true;
+    }
+    if (found) return { passed: passed, failed: failed };
+
+    const pytestLines = clean.match(/^=+ .* in [\d.]+s =+$/gm) || [];
+    for (const line of pytestLines) {
+      const counts = testCounts(line);
+      if (counts[2]) {
+        passed += counts[0];
+        failed += counts[1];
+        found = true;
+      }
+    }
+    if (found) return { passed: passed, failed: failed };
+
+    const dotnet = /(?:Passed|Failed)!\s+-\s+Failed:\s+(\d+),\s+Passed:\s+(\d+)/.exec(clean);
+    if (dotnet) return { passed: Number(dotnet[2]), failed: Number(dotnet[1]) };
+
+    const goPassed = clean.match(/^--- PASS: /gm);
+    const goFailed = clean.match(/^--- FAIL: /gm);
+    if (goPassed || goFailed) return { passed: goPassed ? goPassed.length : 0, failed: goFailed ? goFailed.length : 0 };
+
+    for (const match of clean.matchAll(/^[ \t]*(\d+)\s+(passing|failing)\b/gm)) {
+      if (match[2] === "passing") passed += Number(match[1]);
+      else failed += Number(match[1]);
+      found = true;
+    }
+    return found ? { passed: passed, failed: failed } : null;
+  }
+
+  function parseExitCode(text) {
+    const matches = String(text || "").match(/\[exit code:\s*(\d+)\]/gi);
+    return matches ? Number(matches[matches.length - 1].replace(/\D/g, "")) : null;
+  }
+
+  function parseToolCommand(root) {
+    const raw = root && root.call && typeof root.call.argsRaw === "string" ? root.call.argsRaw : "";
+    if (!raw) return "";
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        for (const key of ["command", "cmd", "script", "code"]) {
+          if (typeof parsed[key] === "string") return parsed[key];
+        }
+      }
+    } catch {
+      return raw;
+    }
+    return "";
+  }
+
+  function toolResultText(root) {
+    if (!root || !Array.isArray(root.content)) return "";
+    const parts = [];
+    for (const block of root.content) {
+      if (block && typeof block.text === "string") parts.push(block.text);
+    }
+    return parts.join("\n");
+  }
+
+  function collectTestStats(nodes) {
+    let latest = null;
+    let lastChangeSeq = -1;
+
+    function visit(block) {
+      if (!block || typeof block !== "object") return;
+      if (block.kind === "tool-result") {
+        const seq = number(block.seq);
+        const name = String(block.name || (block.call && block.call.name) || "");
+        if (CHANGE_TOOLS.has(name)) lastChangeSeq = Math.max(lastChangeSeq, seq);
+        if (SHELL_TOOLS.has(name)) {
+          const command = parseToolCommand(block);
+          if (TEST_COMMAND.test(command)) {
+            const output = toolResultText(block);
+            const summary = parseTestSummary(output);
+            const exit = parseExitCode(output);
+            if (summary !== null || (exit !== null && exit !== 0)) {
+              const failed = Math.max(summary ? summary.failed : 0, exit !== null && exit !== 0 ? 1 : 0);
+              const passed = summary ? summary.passed : 0;
+              if (latest === null || seq >= latest.seq) latest = { seq: seq, passed: passed, failed: failed };
+            }
+          }
+        }
+        if (Array.isArray(block.subCalls)) {
+          for (const child of block.subCalls) visit(child);
+        }
+      }
+    }
+
+    if (Array.isArray(nodes)) {
+      for (const node of nodes) {
+        if (node && node.kind === "tool-call" && node.data && node.data.root) visit(node.data.root);
+      }
+    }
+    if (latest === null) return { state: "none", passed: 0, failed: 0, stale: false };
+    return {
+      state: latest.failed > 0 ? "fail" : "pass",
+      passed: latest.passed,
+      failed: latest.failed,
+      stale: lastChangeSeq > latest.seq,
+    };
+  }
+
   function lastAssistantText(nodes) {
     if (!Array.isArray(nodes)) return "";
     for (let i = nodes.length - 1; i >= 0; i -= 1) {
@@ -121,6 +268,7 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
     const totalCost = costUsage && Number.isFinite(costUsage.cost) ? Math.max(0, costUsage.cost) : null;
 
     const lastReply = useMemo(function () { return lastAssistantText(nodes); }, [nodes]);
+    const testStats = useMemo(function () { return collectTestStats(nodes); }, [nodes]);
 
     function flash(message) {
       setFeedback({ text: message, token: Date.now() });
@@ -262,6 +410,22 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
     const disabledModeTitle = !props.remoteReady || modeError
       ? T("dock.modeUnavailable")
       : modeBusy ? T("dock.modeBusy") : "";
+    let testValue = "—";
+    let testSub = T("dock.testsNone");
+    let testDisplay = "none";
+    if (testStats.state === "pass") {
+      testValue = T("dock.testsPassed", { n: testStats.passed });
+      testSub = testStats.stale ? T("dock.testsStale") : T("dock.testsAfterChange");
+      testDisplay = testStats.stale ? "stale" : "pass";
+    } else if (testStats.state === "fail") {
+      testValue = T("dock.testsFailed", { n: testStats.failed });
+      testSub = testStats.stale ? T("dock.testsStale") : T("dock.testsAfterChange");
+      testDisplay = "fail";
+    }
+    const compactTestValue = testStats.state === "fail"
+      ? T("dock.compactTestsFailed", { n: testStats.failed })
+      : T("dock.compactTests", { n: testStats.passed });
+    const compactTestDisplay = testStats.state === "fail" ? "fail" : testStats.stale ? "stale" : "pass";
 
     const statNodes = [];
     if (totalCost !== null) {
@@ -286,6 +450,21 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
         e("span", { className: "pt-dock-label" }, T("dock.agentTime")),
         e("span", { className: "pt-dock-value" }, compactDuration(agentMs)),
         e("span", { className: "pt-dock-sub", title: timeCaption }, timeCaption)),
+    );
+    statNodes.push(
+      e("span", { key: "rule-3", className: "pt-dock-rule", "aria-hidden": "true" }),
+      e("div", {
+        key: "tests",
+        className: "pt-dock-stat pt-dock-tests",
+        "data-stat": "tests",
+        "data-test-state": testStats.state,
+        "data-test-stale": testStats.stale ? "true" : "false",
+        "data-test-passed": String(testStats.passed),
+        "data-test-failed": String(testStats.failed),
+      },
+        e("span", { className: "pt-dock-label" }, T("dock.tests")),
+        e("span", { className: "pt-dock-value is-" + testDisplay, "data-test-value": testDisplay }, testValue),
+        e("span", { className: "pt-dock-sub", title: testSub }, testSub)),
     );
 
     const commandButtons = COMMANDS.map(function (item) {
@@ -323,7 +502,14 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
                     : null)
                 : null,
               e("span", { key: "time", className: "pt-dock-compact-time", title: compactTimeTitle }, compactDuration(agentMs)),
-              turns > 0
+              testStats.state !== "none"
+                ? e("span", {
+                  key: "tests",
+                  className: "pt-dock-compact-turns pt-dock-compact-tests is-" + compactTestDisplay,
+                  "data-compact-tests": compactTestDisplay,
+                  title: testSub,
+                }, compactTestValue)
+                : turns > 0
                 ? e("span", { key: "turns", className: "pt-dock-compact-turns", title: timeCaption }, turnText)
                 : null),
             e("div", { className: "pt-dock-compact-actions", role: "group", "aria-label": T("dock.actionsGroup") },
