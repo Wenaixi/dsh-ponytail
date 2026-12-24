@@ -8414,21 +8414,38 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   flushEffects(first)
   await new Promise((resolve) => setTimeout(resolve, 0))
   const second = render(baseProps)
-  const text = textOf(second.tree)
+  assert.ok(find(second.tree, 'data-view', 'compact'), '默认视图必须是紧凑工作条')
+  assert.equal(find(second.tree, 'data-mode', 'full'), null, '紧凑视图不显示四个档位按钮')
+  assert.equal(find(second.tree, 'data-action', 'copy'), null, '紧凑视图不显示复制按钮')
+  assert.equal(find(second.tree, 'data-action', 'compact'), null, '紧凑视图不显示收紧按钮')
+  for (const action of ['review', 'audit', 'board', 'details']) {
+    assert.ok(find(second.tree, 'data-action', action), '紧凑视图应显示 ' + action)
+  }
+  assert.equal(find(second.tree, 'data-stat', 'cost'), null, '紧凑视图不渲染展开统计区')
+  const compactText = textOf(second.tree)
+  for (const expected of ['$3.85', '15m 24s', '6 turns', 'ø $0.64 / turn']) {
+    assert.ok(compactText.includes(expected), '紧凑统计应显示 ' + expected + '，实际：' + JSON.stringify(compactText))
+  }
+  assert.ok(!compactText.includes('5.3M'), '紧凑视图隐藏 token 明细')
+  assert.deepEqual(remoteCalls, [['sessionMode', 'session-dock']])
+
+  find(second.tree, 'data-action', 'details').props.onClick()
+  const third = render(baseProps)
+  assert.ok(find(third.tree, 'data-view', 'expanded'), 'Details 展开完整工作条')
+  const text = textOf(third.tree)
   for (const expected of ['$3.85', '5.3M', '15m 24s', '6 turns', 'ø $0.64 / turn', 'ø 2m 34s / turn']) {
     assert.ok(text.includes(expected), 'dock 统计应显示 ' + expected + '，实际：' + JSON.stringify(text))
   }
-  assert.equal(find(second.tree, 'data-mode', 'full').props['aria-pressed'], true, '当前会话档位应高亮')
-  assert.deepEqual(remoteCalls, [['sessionMode', 'session-dock']])
+  assert.equal(find(third.tree, 'data-mode', 'full').props['aria-pressed'], true, '当前会话档位应高亮')
 
-  find(second.tree, 'data-mode', 'lite').props.onClick()
+  find(third.tree, 'data-mode', 'lite').props.onClick()
   await new Promise((resolve) => setTimeout(resolve, 0))
-  const third = render(baseProps)
-  assert.equal(find(third.tree, 'data-mode', 'lite').props['aria-pressed'], true, '切档后高亮新档位')
-  assert.equal(find(third.tree, 'data-mode', 'full').props['aria-pressed'], false)
+  const fourth = render(baseProps)
+  assert.equal(find(fourth.tree, 'data-mode', 'lite').props['aria-pressed'], true, '切档后高亮新档位')
+  assert.equal(find(fourth.tree, 'data-mode', 'full').props['aria-pressed'], false)
   assert.deepEqual(remoteCalls.at(-1), ['setSessionMode', 'session-dock', 'lite'])
 
-  find(third.tree, 'data-action', 'review').props.onClick()
+  find(fourth.tree, 'data-action', 'review').props.onClick()
   assert.deepEqual(inputCalls, { drafts: ['/ponytail-review'], submits: 1 }, '空闲且无草稿时快捷动作直接运行')
 
   const clipboard = { text: null }
@@ -8438,22 +8455,31 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
     value: { clipboard: { writeText: async (value) => { clipboard.text = value } } },
   })
   try {
-    find(third.tree, 'data-action', 'copy').props.onClick()
+    find(fourth.tree, 'data-action', 'copy').props.onClick()
     await new Promise((resolve) => setTimeout(resolve, 0))
   } finally {
     if (descriptor === undefined) delete globalThis.navigator
     else Object.defineProperty(globalThis, 'navigator', descriptor)
   }
   assert.equal(clipboard.text, 'hello world', 'Copy 复制最后一条助手回复')
-  const fourth = render(baseProps)
-  assert.ok(textOf(fourth.tree).includes('Copied the last reply'), '复制成功后给出状态反馈')
+  const fifth = render(baseProps)
+  assert.ok(textOf(fifth.tree).includes('Copied the last reply'), '复制成功后给出状态反馈')
+
+  find(fifth.tree, 'data-action', 'compact').props.onClick()
+  const sixth = render(baseProps)
+  assert.ok(find(sixth.tree, 'data-view', 'compact'), 'Compact 收紧为紧凑视图')
+  assert.equal(find(sixth.tree, 'data-mode', 'full'), null)
+  assert.deepEqual(inputCalls, { drafts: ['/ponytail-review'], submits: 1 }, '收紧视图不发送 /compact 或改动输入')
 
   const blocked = render({ ...baseProps, input: { draft: 'half-written prompt', phase: 'plain' } })
   assert.equal(find(blocked.tree, 'data-action', 'review').props.disabled, true, '有草稿时不得静默覆盖')
   const clearHint = 'Send or clear your draft and attachments before running a quick action'
   assert.equal(find(blocked.tree, 'data-action', 'review').props.title, clearHint)
   assert.ok(textOf(blocked.tree).includes(clearHint), '禁用原因必须作为可见提示出现，不能只放在 title')
-  assert.equal(find(blocked.tree, 'data-action', 'copy').props.disabled, false, 'Copy 不依赖草稿状态')
+  assert.notEqual(find(blocked.tree, 'data-action', 'details').props.disabled, true, 'Details 不受草稿阻塞')
+  find(blocked.tree, 'data-action', 'details').props.onClick()
+  const blockedExpanded = render({ ...baseProps, input: { draft: 'half-written prompt', phase: 'plain' } })
+  assert.equal(find(blockedExpanded.tree, 'data-action', 'copy').props.disabled, false, 'Copy 不依赖草稿状态')
 
   const attached = render({ ...baseProps, input: { draft: '', attachmentIds: ['file-1'], phase: 'plain' } })
   assert.equal(find(attached.tree, 'data-action', 'review').props.disabled, true, '只有附件没有文字时也不得替换并提交')

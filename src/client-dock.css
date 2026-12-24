@@ -27,6 +27,77 @@
   border-bottom: 1px solid var(--dsw-alias-border-l1);
 }
 
+.pt-dock.is-compact {
+  padding: 8px 14px 8px 18px;
+}
+
+.pt-dock-compact-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.pt-dock-compact-mode {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.pt-dock-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-idle-primary);
+}
+
+.pt-dock[data-session-mode="lite"] .pt-dock-dot,
+.pt-dock[data-session-mode="full"] .pt-dock-dot,
+.pt-dock[data-session-mode="ultra"] .pt-dock-dot {
+  background: var(--dsw-alias-brand-primary);
+}
+
+.pt-dock-compact-metrics {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pt-dock-compact-cost {
+  color: var(--dsw-alias-label-primary);
+}
+
+.pt-dock-compact-last,
+.pt-dock-compact-time,
+.pt-dock-compact-turns {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.pt-dock-compact-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.pt-dock.is-compact .pt-dock-feedback {
+  top: 8px;
+}
+
+.pt-dock.is-compact .pt-dock-hint {
+  margin-top: 4px;
+}
+
 .pt-dock-modes {
   display: flex;
   flex: none;
@@ -254,7 +325,7 @@
   transform: translate(-50%, 0);
 }
 
-@container (max-width: 720px) {
+@container (max-width: 620px) {
   .pt-dock-spark-wrap {
     display: none;
   }
@@ -316,9 +387,47 @@
   }
 }
 
+@container (max-width: 660px) {
+  .pt-dock-compact-turns {
+    display: none;
+  }
+}
+
+@container (max-width: 600px) {
+  .pt-dock-compact-last {
+    display: none;
+  }
+}
+
+@container (max-width: 470px) {
+  .pt-dock-compact-time {
+    display: none;
+  }
+}
+
+@container (max-width: 400px) {
+  .pt-dock-compact-bar {
+    gap: 8px;
+  }
+
+  .pt-dock-compact-actions .pt-dock-action {
+    padding: 0 6px;
+  }
+}
+
+@container (max-width: 330px) {
+  .pt-dock-compact-metrics {
+    display: none;
+  }
+}
+
 @media (max-width: 560px) {
   .pt-dock {
     padding: 12px 16px 14px;
+  }
+
+  .pt-dock.is-compact {
+    padding: 8px 12px;
   }
 }
 

@@ -54,11 +54,11 @@ stop ponytail        同 off，整句匹配
 
 ### 输入区常驻工作条
 
-插件在输入框上方增加一条紧凑工作条（`conversation.input.dock`，id 为 `ponytail-qstrip`）：
+插件在输入框上方增加一条工作条（`conversation.input.dock`，id 为 `ponytail-qstrip`）。默认是单行紧凑视图，可按需展开：
 
-- **off / lite / full / ultra** 只切换当前会话，走 `ctx.remote.ponytail.sessionMode` 与 `setSessionMode`；全局默认档仍由配置面板管理。
-- **复制**复制最后一条助手回复。**审查 / 审计 / 看板 / 压缩** 在输入框为空且空闲时分别运行 `/ponytail-review`、`/ponytail-audit`、`/ponytail-gain`、`/compact`。有草稿、附件或正在运行时这些按钮会禁用，点击不会覆盖输入；禁用原因会显示在控件下方。
-- **Token** 与 **Agent 用时** 来自 `tokenUsage`、`sessionStats` 会话投影；Agent 用时是模型与工具实际耗时之和，并按已完成轮次取平均。**费用** 及迷你趋势图依赖 `costUsage` 投影（例如安装 `dsh-cost-meter` 后提供），核心 DSH 不带价格数据，未安装时费用区自动隐藏。趋势图只累计工作条挂载期间观察到的已完成轮次费用增量。
+- **紧凑**是默认视图：单行显示当前会话档位、费用总额与上次（或平均）费用、Agent 用时、轮次数，以及 **审查 / 审计 / 看板 / 详情**。点 **详情** 展开工作条。
+- 展开视图提供 **off / lite / full / ultra** 四档，只通过 `ctx.remote.ponytail.sessionMode` 与 `setSessionMode` 切换当前会话；全局默认档仍由配置面板管理。**复制**复制最后一条助手回复。**审查 / 审计 / 看板** 在输入框为空且空闲时分别运行 `/ponytail-review`、`/ponytail-audit`、`/ponytail-gain`。有草稿、附件或正在运行时这些按钮会禁用，点击不会覆盖输入；禁用原因会显示在控件下方。**压缩**只收起为紧凑视图，不会发送 `/compact`，也不会改动输入框。
+- **Token** 与 **Agent 用时** 来自 `tokenUsage`、`sessionStats` 会话投影；Agent 用时是模型与工具实际耗时之和，并按已完成轮次取平均。**费用**、迷你趋势图及紧凑视图里的费用读数依赖 `costUsage` 投影（例如安装 `dsh-cost-meter` 后提供），核心 DSH 不带价格数据，未安装时费用区自动隐藏。趋势图只累计工作条挂载期间观察到的已完成轮次费用增量。
 
 ### 零缓存破坏架构
 

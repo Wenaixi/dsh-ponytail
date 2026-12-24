@@ -11,7 +11,6 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
     { id: "review", key: "dock.action.review", command: "/ponytail-review" },
     { id: "audit", key: "dock.action.audit", command: "/ponytail-audit" },
     { id: "board", key: "dock.action.board", command: "/ponytail-gain" },
-    { id: "compact", key: "dock.action.compact", command: "/compact" },
   ];
   const HISTORY_LIMIT = 24;
   const EMPTY_LIST = [];
@@ -106,6 +105,7 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
     const [modeBusy, setModeBusy] = useState(false);
     const [modeError, setModeError] = useState(false);
     const [feedback, setFeedback] = useState(null);
+    const [compactView, setCompactView] = useState(true);
     const [costHistory, setCostHistory] = useState(EMPTY_LIST);
     const modeGen = useRef(0);
     const loadGen = useRef(0);
@@ -245,6 +245,11 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
     const lastCost = costHistory.length > 0 ? costHistory[costHistory.length - 1] : null;
     const avgCost = totalCost !== null && turns > 0 ? totalCost / turns : null;
     const turnText = turns > 0 ? (turns === 1 ? T("dock.oneTurn") : T("dock.turns", { n: turns })) : T("dock.noTurns");
+    const lastSpent = lastCost !== null && lastCost > 0 ? lastCost : null;
+    const compactCostSub = lastSpent !== null
+      ? T("dock.lastCost", { last: compactCost(lastSpent) })
+      : avgCost !== null ? T("dock.costAvg", { avg: compactCost(avgCost) }) : "";
+    const compactModeLabel = mode !== null ? T("dock.mode." + mode) : "…";
     let costCaption = T("dock.noTurns");
     if (avgCost !== null) {
       costCaption = lastCost !== null && lastCost > 0
@@ -252,6 +257,7 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
         : T("dock.costAvg", { avg: compactCost(avgCost) });
     }
     const timeCaption = turns > 0 ? T("dock.avgTurn", { time: compactDuration(agentMs / turns) }) : T("dock.noTurns");
+    const compactTimeTitle = turns > 0 ? T("dock.agentTime") + " · " + timeCaption : T("dock.agentTime");
     const modeDisabled = modeBusy || !props.remoteReady;
     const disabledModeTitle = !props.remoteReady || modeError
       ? T("dock.modeUnavailable")
@@ -282,52 +288,91 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
         e("span", { className: "pt-dock-sub", title: timeCaption }, timeCaption)),
     );
 
+    const commandButtons = COMMANDS.map(function (item) {
+      return e("button", {
+        key: item.id,
+        type: "button",
+        className: "pt-dock-action",
+        "data-action": item.id,
+        disabled: blockedReason !== null,
+        title: blockedReason !== null ? blockedReason : T("dock.runCommand", { command: item.command }),
+        onClick: function () { runCommand(item.command); },
+      }, T(item.key));
+    });
+
     return e(React.Fragment, null,
       e("style", { key: "style" }, DOCK_CSS),
       e("section", {
-        className: "pt-dock",
+        className: "pt-dock" + (compactView ? " is-compact" : ""),
         "data-ponytail-dock": "",
+        "data-view": compactView ? "compact" : "expanded",
         "data-session-mode": mode || "",
         "aria-label": T("dock.label"),
       },
-        e("div", { className: "pt-dock-top" },
-          e("div", { className: "pt-dock-modes", role: "group", "aria-label": T("dock.modeGroup") },
-            MODES.map(function (item) {
-              const id = item.id;
-              const label = T(item.key);
-              return e("button", {
-                key: id,
-                type: "button",
-                className: "pt-dock-mode",
-                "data-mode": id,
-                "aria-pressed": mode === id,
-                disabled: modeDisabled,
-                title: disabledModeTitle || T("dock.modeTitle", { mode: label }),
-                onClick: function () { chooseMode(id); },
-              }, label);
-            })),
-          e("div", { className: "pt-dock-actions", role: "group", "aria-label": T("dock.actionsGroup") },
-            e("button", {
-              type: "button",
-              className: "pt-dock-action",
-              "data-action": "copy",
-              disabled: lastReply.length === 0,
-              title: lastReply.length > 0 ? T("dock.copyTitle") : T("dock.nothingToCopy"),
-              onClick: copyReply,
-            }, T("dock.action.copy")),
-            COMMANDS.map(function (item) {
-              return e("button", {
-                key: item.id,
+        compactView
+          ? e("div", { className: "pt-dock-compact-bar" },
+            e("div", { className: "pt-dock-compact-mode" },
+              e("span", { className: "pt-dock-dot", "aria-hidden": "true" }),
+              e("span", null, compactModeLabel)),
+            e("div", { className: "pt-dock-compact-metrics" },
+              totalCost !== null
+                ? e(React.Fragment, { key: "cost" },
+                  e("span", { className: "pt-dock-compact-cost", title: T("dock.cost") }, compactCost(totalCost)),
+                  compactCostSub !== ""
+                    ? e("span", { className: "pt-dock-compact-last", title: costCaption }, compactCostSub)
+                    : null)
+                : null,
+              e("span", { key: "time", className: "pt-dock-compact-time", title: compactTimeTitle }, compactDuration(agentMs)),
+              turns > 0
+                ? e("span", { key: "turns", className: "pt-dock-compact-turns", title: timeCaption }, turnText)
+                : null),
+            e("div", { className: "pt-dock-compact-actions", role: "group", "aria-label": T("dock.actionsGroup") },
+              commandButtons,
+              e("button", {
+                key: "details",
                 type: "button",
                 className: "pt-dock-action",
-                "data-action": item.id,
-                disabled: blockedReason !== null,
-                title: blockedReason !== null ? blockedReason : T("dock.runCommand", { command: item.command }),
-                onClick: function () { runCommand(item.command); },
-              }, T(item.key));
-            }))),
+                "data-action": "details",
+                title: T("dock.detailsTitle"),
+                onClick: function () { setCompactView(false); },
+              }, T("dock.action.details"))))
+          : e("div", { className: "pt-dock-top" },
+            e("div", { className: "pt-dock-modes", role: "group", "aria-label": T("dock.modeGroup") },
+              MODES.map(function (item) {
+                const id = item.id;
+                const label = T(item.key);
+                return e("button", {
+                  key: id,
+                  type: "button",
+                  className: "pt-dock-mode",
+                  "data-mode": id,
+                  "aria-pressed": mode === id,
+                  disabled: modeDisabled,
+                  title: disabledModeTitle || T("dock.modeTitle", { mode: label }),
+                  onClick: function () { chooseMode(id); },
+                }, label);
+              })),
+            e("div", { className: "pt-dock-actions", role: "group", "aria-label": T("dock.actionsGroup") },
+              e("button", {
+                key: "copy",
+                type: "button",
+                className: "pt-dock-action",
+                "data-action": "copy",
+                disabled: lastReply.length === 0,
+                title: lastReply.length > 0 ? T("dock.copyTitle") : T("dock.nothingToCopy"),
+                onClick: copyReply,
+              }, T("dock.action.copy")),
+              commandButtons,
+              e("button", {
+                key: "compact",
+                type: "button",
+                className: "pt-dock-action",
+                "data-action": "compact",
+                title: T("dock.compactTitle"),
+                onClick: function () { setCompactView(true); },
+              }, T("dock.action.compact")))),
         blockedReason !== null ? e("p", { className: "pt-dock-hint" }, blockedReason) : null,
-        e("div", { className: "pt-dock-stats" }, statNodes),
+        compactView ? null : e("div", { className: "pt-dock-stats" }, statNodes),
         e("div", {
           className: "pt-dock-feedback" + (feedback !== null ? " is-visible" : ""),
           role: "status",

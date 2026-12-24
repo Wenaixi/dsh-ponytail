@@ -54,11 +54,11 @@ Intensity levels reset on each new session according to `env > Profile patch > f
 
 ### Composer dock strip
 
-The plugin adds a compact strip above the composer (`conversation.input.dock`, id `ponytail-qstrip`):
+The plugin adds a strip above the composer (`conversation.input.dock`, id `ponytail-qstrip`). It starts in the one-row compact view and expands on demand:
 
-- **off / lite / full / ultra** switch the current session only, through `ctx.remote.ponytail.sessionMode` and `setSessionMode`. The profile-wide default stays under the settings panel.
-- **Copy** copies the last assistant reply. **Review**, **Audit**, **Board**, and **Compact** run `/ponytail-review`, `/ponytail-audit`, `/ponytail-gain`, and `/compact` when the composer is empty and idle. They are disabled while a draft or attachments exist or a turn is running, so a click never discards input; the reason is shown under the controls.
-- **tokens** and **agent time** come from the `tokenUsage` and `sessionStats` session projections; agent time is model plus tool wall time, averaged per completed turn. **cost** and its sparkline appear when a `costUsage` projection is available (for example from `dsh-cost-meter`). Core DSH has no pricing data, so the cost block is hidden without such a plugin. The sparkline accumulates completed-turn cost deltas while the strip is mounted.
+- **Compact** is the default view: the current session level, cost total with last-turn (or average) cost, agent time, turn count, and **Review / Audit / Board / Details** on one row. **Details** expands the strip.
+- The expanded view exposes **off / lite / full / ultra**, which switch the current session only through `ctx.remote.ponytail.sessionMode` and `setSessionMode`. The profile-wide default stays under the settings panel. **Copy** copies the last assistant reply. **Review**, **Audit**, and **Board** run `/ponytail-review`, `/ponytail-audit`, and `/ponytail-gain` when the composer is empty and idle. They are disabled while a draft or attachments exist or a turn is running, so a click never discards input; the reason is shown under the controls. **Compact** collapses the strip and never sends `/compact` or changes composer input.
+- **tokens** and **agent time** come from the `tokenUsage` and `sessionStats` session projections; agent time is model plus tool wall time, averaged per completed turn. **cost**, its sparkline, and the compact cost readings appear when a `costUsage` projection is available (for example from `dsh-cost-meter`). Core DSH has no pricing data, so the cost block is hidden without such a plugin. The sparkline accumulates completed-turn cost deltas while the strip is mounted.
 
 ### Zero Cache Miss Architecture
 
