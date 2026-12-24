@@ -8367,7 +8367,7 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   const { calls } = await loadClientWithStubs({ remoteNamespace, react: hookReact, translate })
   assert.ok(calls.dock, '必须注册 conversation.input.dock')
   assert.equal(calls.dock.options.id, 'ponytail-qstrip')
-  assert.equal(calls.dock.options.order, 90)
+  assert.equal(calls.dock.options.order, 1000)
   const face = calls.dock.options.inject()
   assert.equal(face.remoteReady, true)
   const Dock = calls.dock.component
@@ -8466,8 +8466,8 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   for (const expected of ['$3.85', 'last $0.65 · ø $0.64', '5.3M', '15m 24s', '6 turns', 'ø 2m 34s / turn']) {
     assert.ok(text.includes(expected), 'dock 统计应显示 ' + expected + '，实际：' + JSON.stringify(text))
   }
-  assert.ok(text.includes('tests') && text.includes('no tests yet'), 'Details 包含 tests 栏且无测试时如实显示')
-  assert.equal(find(third.tree, 'data-test-state', 'none').props['data-test-stale'], 'false')
+  assert.equal(find(third.tree, 'data-stat', 'tests'), null, '没有测试结果时不显示 tests 栏')
+  assert.ok(!text.includes('tests') && !text.includes('no tests yet'), '无测试时不渲染 tests 文案')
   assert.equal(find(third.tree, 'data-mode', 'full').props['aria-pressed'], true, '当前会话档位应高亮')
   const idleHint = find(third.tree, 'data-hint-visible', 'false')
   assert.ok(idleHint && idleHint.props['aria-hidden'] === 'true', '展开视图空闲时保留隐藏提示行占位，输入时不抖动')

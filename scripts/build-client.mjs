@@ -874,7 +874,7 @@ const content = `window.__ModuleLoader__.load({
       ctx.effect(function () {
         return ctx.slots.inject("conversation.input.dock", function () {
           return ctx.slots.register(
-            { name: "conversation.input.dock", id: "ponytail-qstrip", order: 90, locale: NS, inject: dockFace },
+            { name: "conversation.input.dock", id: "ponytail-qstrip", order: 1000, locale: NS, inject: dockFace },
             PonytailDock
           );
         });

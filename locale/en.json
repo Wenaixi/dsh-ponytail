@@ -43,7 +43,6 @@
   "dock.tests": "tests",
   "dock.testsAfterChange": "after last change",
   "dock.testsFailed": "{n} failed",
-  "dock.testsNone": "no tests yet",
   "dock.testsPassed": "{n} passed",
   "dock.testsStale": "rerun after changes",
   "dock.tokens": "tokens",

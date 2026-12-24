@@ -371,9 +371,9 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
     const disabledModeTitle = !props.remoteReady || !inputActions || modeError
       ? T("dock.modeUnavailable")
       : blockedReason !== null ? blockedReason : "";
-    let testValue = "—";
-    let testSub = T("dock.testsNone");
-    let testDisplay = "none";
+    let testValue = "";
+    let testSub = "";
+    let testDisplay = "pass";
     if (testStats.state === "pass") {
       testValue = T("dock.testsPassed", { n: testStats.passed });
       testSub = testStats.stale ? T("dock.testsStale") : T("dock.testsAfterChange");
@@ -412,21 +412,23 @@ function createPonytailDock(React, e, getT, DOCK_CSS) {
         e("span", { className: "pt-dock-value" }, compactDuration(agentMs)),
         e("span", { className: "pt-dock-sub", title: timeCaption }, timeCaption)),
     );
-    statNodes.push(
-      e("span", { key: "rule-3", className: "pt-dock-rule", "aria-hidden": "true" }),
-      e("div", {
-        key: "tests",
-        className: "pt-dock-stat pt-dock-tests",
-        "data-stat": "tests",
-        "data-test-state": testStats.state,
-        "data-test-stale": testStats.stale ? "true" : "false",
-        "data-test-passed": String(testStats.passed),
-        "data-test-failed": String(testStats.failed),
-      },
-        e("span", { className: "pt-dock-label" }, T("dock.tests")),
-        e("span", { className: "pt-dock-value is-" + testDisplay, "data-test-value": testDisplay }, testValue),
-        e("span", { className: "pt-dock-sub", title: testSub }, testSub)),
-    );
+    if (testStats.state !== "none") {
+      statNodes.push(
+        e("span", { key: "rule-3", className: "pt-dock-rule", "aria-hidden": "true" }),
+        e("div", {
+          key: "tests",
+          className: "pt-dock-stat pt-dock-tests",
+          "data-stat": "tests",
+          "data-test-state": testStats.state,
+          "data-test-stale": testStats.stale ? "true" : "false",
+          "data-test-passed": String(testStats.passed),
+          "data-test-failed": String(testStats.failed),
+        },
+          e("span", { className: "pt-dock-label" }, T("dock.tests")),
+          e("span", { className: "pt-dock-value is-" + testDisplay, "data-test-value": testDisplay }, testValue),
+          e("span", { className: "pt-dock-sub", title: testSub }, testSub)),
+      );
+    }
 
     const commandButtons = COMMANDS.map(function (item) {
       return e("button", {
