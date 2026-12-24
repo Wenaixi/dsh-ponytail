@@ -8366,6 +8366,25 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
     tokenUsage: { uncachedInputTokens: 5000000, cacheReadTokens: 300000, cacheWriteTokens: 0, outputTokens: 0 },
     costUsage: { cost: 3.85 },
   }
+  const chatNodes = [{ kind: 'assistant', blocks: [{ kind: 'text', text: 'hello world' }] }]
+  const toolNode = (seq, name, args, output) => ({
+    kind: 'tool-call',
+    data: {
+      root: {
+        kind: 'tool-result',
+        seq,
+        time: seq * 1000,
+        callId: 'call-' + seq,
+        name,
+        args: {},
+        call: { name, argsRaw: JSON.stringify(args) },
+        callTime: seq * 1000 - 10,
+        content: output === undefined ? [] : [{ type: 'text', text: output }],
+        isError: false,
+        subCalls: [],
+      },
+    },
+  })
   const baseProps = {
     sessionId: 'session-dock',
     session: { running: false },
@@ -8375,7 +8394,7 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
       submit() { inputCalls.submits += 1 },
     },
     useProjection: (key) => projections[key],
-    useChat: (select) => select({ legacy: { nodes: [{ kind: 'assistant', blocks: [{ kind: 'text', text: 'hello world' }] }] } }),
+    useChat: (select) => select({ legacy: { nodes: chatNodes } }),
     useSession: (select) => select({ running: external.running }),
     remoteReady: face.remoteReady,
     loadSessionMode: face.loadSessionMode,
@@ -8436,6 +8455,8 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   for (const expected of ['$3.85', '5.3M', '15m 24s', '6 turns', 'ø $0.64 / turn', 'ø 2m 34s / turn']) {
     assert.ok(text.includes(expected), 'dock 统计应显示 ' + expected + '，实际：' + JSON.stringify(text))
   }
+  assert.ok(text.includes('tests') && text.includes('no tests yet'), 'Details 包含 tests 栏且无测试时如实显示')
+  assert.equal(find(third.tree, 'data-test-state', 'none').props['data-test-stale'], 'false')
   assert.equal(find(third.tree, 'data-mode', 'full').props['aria-pressed'], true, '当前会话档位应高亮')
 
   find(third.tree, 'data-mode', 'lite').props.onClick()
@@ -8493,6 +8514,51 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   const refreshed = render(baseProps)
   assert.equal(find(refreshed.tree, 'data-mode', 'ultra').props['aria-pressed'], true, '会话活动后刷新非 dock 入口改掉的档位')
   assert.ok(remoteCalls.filter((call) => call[0] === 'sessionMode').length >= 2)
+
+  chatNodes.push(
+    toolNode(10, 'apply_patch', { patch: '*** Begin Patch' }, 'Success'),
+    toolNode(20, 'bash', { command: 'pnpm test' }, [
+      'ℹ tests 10', 'ℹ pass 10', 'ℹ fail 0', 'ℹ skipped 0',
+      'ℹ tests 5', 'ℹ pass 4', 'ℹ fail 0', 'ℹ skipped 1',
+    ].join('\n')),
+  )
+  const testsPassed = render(baseProps)
+  const passedStat = find(testsPassed.tree, 'data-test-state', 'pass')
+  assert.ok(passedStat, '测试输出应汇总为通过状态')
+  assert.equal(passedStat.props['data-test-passed'], '14', '多段 Node 测试汇总 pass 数')
+  assert.equal(passedStat.props['data-test-failed'], '0')
+  assert.equal(passedStat.props['data-test-stale'], 'false')
+  assert.ok(textOf(passedStat).includes('14 passed'))
+  assert.ok(textOf(passedStat).includes('after last change'))
+  assert.ok(find(testsPassed.tree, 'data-test-value', 'pass'), '通过状态使用成功色类')
+
+  find(testsPassed.tree, 'data-action', 'compact').props.onClick()
+  const compactWithTests = render(baseProps)
+  const compactTestStat = find(compactWithTests.tree, 'data-compact-tests', 'pass')
+  assert.ok(compactTestStat && textOf(compactTestStat).includes('✓ 14 tests'), '紧凑视图用测试结果替代轮次')
+  find(compactWithTests.tree, 'data-action', 'details').props.onClick()
+  render(baseProps)
+
+  chatNodes.push(toolNode(30, 'apply_patch', { patch: '*** Begin Patch' }, 'Success'))
+  const testsStale = render(baseProps)
+  assert.equal(find(testsStale.tree, 'data-test-state', 'pass').props['data-test-stale'], 'true', '测试后再次改代码应标记过期')
+  assert.ok(textOf(testsStale.tree).includes('rerun after changes'))
+  assert.ok(find(testsStale.tree, 'data-test-value', 'stale'), '过期状态使用警示色类')
+
+  chatNodes.push(toolNode(40, 'bash', { command: 'node scripts/behavior.test.mjs' }, 'ℹ tests 15\nℹ pass 14\nℹ fail 1\nℹ skipped 0\n'))
+  const testsFailed = render(baseProps)
+  const failedStat = find(testsFailed.tree, 'data-test-state', 'fail')
+  assert.ok(failedStat, '失败的测试运行应显示失败状态')
+  assert.equal(failedStat.props['data-test-passed'], '14')
+  assert.equal(failedStat.props['data-test-failed'], '1')
+  assert.equal(failedStat.props['data-test-stale'], 'false')
+  assert.ok(textOf(failedStat).includes('1 failed'))
+  assert.ok(find(testsFailed.tree, 'data-test-value', 'fail'), '失败状态使用错误色类')
+
+  chatNodes.push(toolNode(50, 'bash', { command: 'pnpm test' }, 'Error: transform failed\n[exit code: 2]'))
+  const testsCrashed = render(baseProps)
+  assert.equal(find(testsCrashed.tree, 'data-test-state', 'fail').props['data-test-passed'], '0')
+  assert.equal(find(testsCrashed.tree, 'data-test-state', 'fail').props['data-test-failed'], '1', '无测试摘要但非零退出的测试命令按失败处理')
 })
 
 test('C-R3 #04: verify locale 正向消费键契约独立于当前字典，双册同删必红', async () => {
