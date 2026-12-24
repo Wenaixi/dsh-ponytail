@@ -8618,6 +8618,14 @@ test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动�
   projections.modelSelection = { lastUsed: { provider: 'deepseek-official', model: 'unknown-model' } }
   const unpricedFallback = render(baseProps)
   assert.equal(find(unpricedFallback.tree, 'data-stat', 'cost'), null, '未知模型无价格时隐藏费用区')
+
+  projections.commandCodeTurnCost = { 1: 99 }
+  projections.modelSelection = { lastUsed: { provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash-fast' } }
+  projections.tokenUsage = { uncachedInputTokens: 1000000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 }
+  const genericFirst = render(baseProps)
+  const genericCostText = textOf(find(genericFirst.tree, 'data-stat', 'cost'))
+  assert.ok(genericCostText.includes('$0.16'), '内置统一费率为所有 provider 的首选计价路径')
+  assert.ok(!genericCostText.includes('$99'), 'CommandCode 投影只在费率表未覆盖时兜底')
 })
 
 test('C-R3 #04: verify locale 正向消费键契约独立于当前字典，双册同删必红', async () => {
