@@ -1257,7 +1257,7 @@ test('配置 sink: settings 实现经 settings.mutate 写入并回读', async ()
         else if (op.op === 'unset') delete store[op.path[0]]
       }
     },
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 7, value: { ...store } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 7, value: { ...store } }]),
   }
   const sink = createSettingsSink({ settings }, 'ponytail')
   assert.equal(sink.writeDefaultMode('lite'), 'lite')
@@ -1280,7 +1280,7 @@ test('配置 sink: settings 写入被拒时不抛未处理拒绝，而是记 war
   const warnings = []
   const settings = {
     mutate: async () => { throw new Error('Config field "defaultMode" is not volatile') },
-    describe: () => ({ namespaces: [] }),
+    describe: () => ([]),
   }
   const sink = createSettingsSink({ settings }, 'ponytail', { logger: { warn: (m) => warnings.push(m) } })
   assert.equal(sink.writeDefaultMode('lite'), 'lite', '乐观返回：同步调用方仍拿到归一后的档位')
@@ -1435,7 +1435,7 @@ test('C10 命令写入: 有 settings 服务时 /ponytail default 走 settings �
   process.env.DSH_HOME = isolatedHome
   try {
     const settings = {
-      describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 3, value: { ...profile } }] }),
+      describe: () => ([{ ns: 'ponytail', revision: 3, value: { ...profile } }]),
       mutate: async (ns, ops, revision) => {
         mutateCalls.push({ ns, ops, revision })
         for (const op of ops) {
@@ -2687,9 +2687,9 @@ test('C16 宿主语言跟随: 未配置时按 settings.describe 的 locale.prefe
   const enTable = readSkillDescriptions('en')
   let provider = null
   let hostPref = undefined
-  const describe = () => ({
-    namespaces: [hostPref === undefined ? { ns: 'locale', value: {} } : { ns: 'locale', value: { preference: hostPref } }],
-  })
+  const describe = () => ([
+    hostPref === undefined ? { ns: 'locale', value: {} } : { ns: 'locale', value: { preference: hostPref } },
+  ])
   const handlers = {}
   const ctx = {
     on: (ev, h) => { handlers[ev] = h },
@@ -3792,7 +3792,7 @@ test('C35 拓扑解耦与会话提取: resolveSessionId 多通道统一解析与
   assert.equal(resolveSessionId({ session: {} }), undefined)
 })
 
-test('C36 宿主版本兼容性判定: engines.dsh 统一覆盖 0.3.0 整条线（>=0.3.0-0 <=0.3.99）', async () => {
+test('C36 宿主版本兼容性判定: engines.dsh 只覆盖 0.4.0 整条线（>=0.4.0-alpha.1 <=0.4.99）', async () => {
   const { readFile } = await import('node:fs/promises')
   const { resolve, dirname } = await import('node:path')
   const { fileURLToPath } = await import('node:url')
@@ -3803,29 +3803,28 @@ test('C36 宿主版本兼容性判定: engines.dsh 统一覆盖 0.3.0 整条线�
   // 1. 验证 package.json 中关键字段存在
   assert.ok(pkg.engines?.dsh, 'package.json 必须显式声明 engines.dsh')
   const dshRange = pkg.engines.dsh
-  // 下界 >=0.3.0-0：-0 表示放行 0.3.0 整条预发布线（alpha/rc）到正式版 0.3.0，
-  // 但拒绝一切 0.3.0 以下版本。字面写 >=0.3.0 在宿主 includePrerelease 判定下会拒掉
-  // 一个具体的预发布例子 0.3.0-rc.2（实测 satisfies('0.3.0-rc.2','>=0.3.0',includePrerelease)=false）。
-  // 上界 <=0.3.99：放行 0.3.x 全部补丁（0.3.0 正式版、0.3.99），拒绝 0.3.100 与 0.4.0。
+  // 下界 >=0.4.0-alpha.1：放行 0.4.0 整条预发布线（alpha/rc）到正式版 0.4.0，
+  // 拒绝 0.4.0-alpha.1 之前的版本与旧 0.3 线。字面写 >=0.4.0 在宿主 includePrerelease
+  // 判定下会拒掉当前发布的 0.4.0-alpha.1（实测 satisfies('0.4.0-alpha.1','>=0.4.0',includePrerelease)=false）。
+  // 上界 <=0.4.99：放行 0.4.x 全部补丁，拒绝 0.5.0；旧 0.3 兼容已移除。
   const bound = dshRange.match(/^>=([^\s]+)\s+<=([^\s]+)$/)
   assert.ok(bound, `engines.dsh 必须是 ">=下限 <=上界" 形态，实际是 ${dshRange}`)
-  assert.equal(bound[1], '0.3.0-0', 'engines.dsh 下限必须为 0.3.0-0（放行 0.3.0 预发布线，拒 <0.3.0）')
-  assert.equal(bound[2], '0.3.99', 'engines.dsh 上界必须为 0.3.99（放行 0.3.x，拒 0.3.100/0.4.0）')
+  assert.equal(bound[1], '0.4.0-alpha.1', 'engines.dsh 下限必须为 0.4.0-alpha.1（放行 0.4.0 预发布线，拒更早版本）')
+  assert.equal(bound[2], '0.4.99', 'engines.dsh 上界必须为 0.4.99（放行 0.4.x，拒 0.5.0）')
 
   // 2. 直接使用 node-semver 的 satisfies 判定：宿主 dsh-app-boot 用的就是它。
   //    不再自写比较器——自写版本对 0.3.0+build 这类带 build metadata 的输入会直接抛错，
   //    而 node-semver 接受并忽略 build 段；边界分歧时测试结论会与宿主相反。
   const hostSatisfiesRange = (version, range) => satisfies(version, range, { includePrerelease: true })
 
-  // 3. 必须通过兼容断言的目标版本集合（新区间 >=0.3.0-0 <=0.3.99）
+  // 3. 必须通过兼容断言的目标版本集合（新区间 >=0.4.0-alpha.1 <=0.4.99）
   const compatibleVersions = [
-    '0.3.0-0',
-    '0.3.0-alpha.1',
-    '0.3.0-rc.1',
-    '0.3.0-rc.2',
-    '0.3.0',
-    '0.3.0+build',
-    '0.3.99',
+    '0.4.0-alpha.1',
+    '0.4.0-alpha.2',
+    '0.4.0-rc.1',
+    '0.4.0',
+    '0.4.0+build',
+    '0.4.99',
   ]
 
   for (const v of compatibleVersions) {
@@ -3836,14 +3835,16 @@ test('C36 宿主版本兼容性判定: engines.dsh 统一覆盖 0.3.0 整条线�
     )
   }
 
-  // 4. 必须拦截的版本：0.3.0 以下的一切版本，以及高于 0.3.99 的版本
+  // 4. 必须拦截的版本：旧 0.3 线、低于下界的预发布，以及高于 0.4.99 的版本
   const incompatibleVersions = [
-    '0.2.3-alpha.4',
-    '0.2.2-rc.5',
-    '0.2.2-rc.1',
-    '0.2.3',
-    '0.3.100',
-    '0.4.0',
+    '0.3.0-alpha.1',
+    '0.3.0-rc.4',
+    '0.3.0-rc.5',
+    '0.3.0',
+    '0.3.99',
+    '0.4.0-0',
+    '0.5.0-alpha.1',
+    '0.5.0',
   ]
 
   for (const v of incompatibleVersions) {
@@ -3854,52 +3855,42 @@ test('C36 宿主版本兼容性判定: engines.dsh 统一覆盖 0.3.0 整条线�
     )
   }
 
-  // 4b. 上界语义的独立断言（任务要求的可失败检验）。
+  // 4b. 边界与判别点的独立断言（任务要求的可失败检验）。
   // 单独列出而不只藏在集合里：集合改成员时不会静默弱化下面这几条。
   assert.equal(
-    hostSatisfiesRange('0.3.0-rc.2', dshRange),
+    hostSatisfiesRange('0.4.0-alpha.1', dshRange),
     true,
-    '0.3.0-rc.2 必须判定兼容（预发布线代表版本；否则插件在真机上被宿主跳过）'
+    '0.4.0-alpha.1 必须判定兼容（带预发布下界才放行当前发布的 alpha.1）'
   )
   assert.equal(
-    hostSatisfiesRange('0.3.0-0', dshRange),
-    true,
-    '下限端点 0.3.0-0 必须判定兼容（闭区间含下界）'
+    hostSatisfiesRange('0.4.0-alpha.1', '>=0.4.0 <=0.4.99'),
+    false,
+    '字面下界 >=0.4.0 会误拒当前发布的 0.4.0-alpha.1'
   )
   assert.equal(
-    hostSatisfiesRange('0.3.0-alpha.1', dshRange),
+    hostSatisfiesRange('0.4.0', dshRange),
     true,
-    '0.3.0-alpha.1 必须保持兼容（-0 下界放行整条 0.3.0 预发布线）'
+    '0.4.0 正式版必须判定兼容（新区间放行到 0.4.99）'
   )
   assert.equal(
-    hostSatisfiesRange('0.3.0', dshRange),
-    true,
-    '0.3.0 正式版必须判定兼容（新区间放行到 0.3.99）'
-  )
-  assert.equal(
-    hostSatisfiesRange('0.3.0+build', dshRange),
+    hostSatisfiesRange('0.4.0+build', dshRange),
     true,
     'build metadata 不影响判定（node-semver 接受并忽略；自写比较器会在这里抛错）'
   )
   assert.equal(
-    hostSatisfiesRange('0.3.99', dshRange),
+    hostSatisfiesRange('0.4.99', dshRange),
     true,
-    '上界端点 0.3.99 必须判定兼容（闭区间含上界）'
+    '上界端点 0.4.99 必须判定兼容（闭区间含上界）'
   )
   assert.equal(
-    hostSatisfiesRange('0.2.3-alpha.4', dshRange),
+    hostSatisfiesRange('0.3.0-rc.4', dshRange),
     false,
-    '0.3.0 以下版本必须判定不兼容（<0.3.0 不再支持）'
+    '旧 0.3 线必须判定不兼容（旧版本兼容已移除）'
   )
   assert.equal(
-    hostSatisfiesRange('0.3.100', dshRange),
+    hostSatisfiesRange('0.5.0', dshRange),
     false,
-    '0.3.100 必须判定不兼容（上界精确到 0.3.99）'
-  )
-  assert.equal(
-    hostSatisfiesRange('0.4.0', dshRange),
-    false,
-    '0.4.0 必须判定不兼容（0.4 代未验证）'
+    '0.5.0 必须判定不兼容（超出 0.4 线）'
   )
 
   // 4c. node-semver 对三种历史上界形态的语义锁定。
@@ -3921,14 +3912,14 @@ test('C36 宿主版本兼容性判定: engines.dsh 统一覆盖 0.3.0 整条线�
     '<= 闭区间必须包含端点 0.3.99 本身'
   )
 
-  // 5. 校验 peerDependencies 协同抬到 >=0.3.0-0（与 engines 同代）
+  // 5. 校验 peerDependencies 协同抬到新代（与 engines 同代）
   const peerSkill = pkg.peerDependencies?.['@deepseek-ai/dsh-skill']
   const peerProtocol = pkg.peerDependencies?.['@deepseek-ai/dsh-typert-protocol']
-  assert.equal(peerSkill, '>=0.3.0-0')
-  assert.equal(peerProtocol, '>=0.3.0-0')
-  assert.equal(hostSatisfiesRange('0.3.0-alpha.1', peerSkill), true)
-  assert.equal(hostSatisfiesRange('0.3.0', peerSkill), true)
-  assert.equal(hostSatisfiesRange('0.2.3-alpha.4', peerSkill), false)
+  assert.equal(peerSkill, '>=0.4.0-alpha.1 <=0.4.99')
+  assert.equal(peerProtocol, '>=0.4.0-alpha.1 <=0.4.99')
+  assert.equal(hostSatisfiesRange('0.4.0-alpha.1', peerSkill), true)
+  assert.equal(hostSatisfiesRange('0.4.0', peerSkill), true)
+  assert.equal(hostSatisfiesRange('0.3.0-rc.5', peerSkill), false)
 })
 
 test('C39 依赖同代: cordis/schemastery 在锁文件中各只有一份实装且满足 devDependencies', async () => {
@@ -4147,6 +4138,7 @@ test('S1-1: 兄弟 fiber provide settings 时配置通道必须选中 settings s
     constructor(c) { super(c, 'settings', true) }
     describe() { describes += 1; return [{ ns: 'ponytail', revision: 5, value: { ...store } }] }
     async mutate() {}
+    configure() { return () => {} }
   }
   const root = new Context()
   root.plugin((c) => {
@@ -4421,7 +4413,7 @@ test('settings sink 能读到绕过本 sink 的外部写入（官方设置面板
   const settings = {
     // rc.4 契约：进程内 settings.mutate 返回 Promise<void>，不提供 revision 回执
     mutate: async () => {},
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 9, value: { ...store } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 9, value: { ...store } }]),
   }
   const sink = createSettingsSink({ settings }, 'ponytail')
   // 构造时读过一次，此时 mirror 里 disabledSkills 是空。
@@ -4443,7 +4435,7 @@ test('settings sink: 配置被清空时读回空值，不回退旧镜像', async
   const store = { defaultMode: 'full', disabledSkills: ['ponytail-audit'] }
   const settings = {
     mutate: async () => {},
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 5, value: { ...store } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 5, value: { ...store } }]),
   }
   const sink = createSettingsSink({ settings }, 'ponytail')
   assert.deepEqual(sink.readDisabled(), ['ponytail-audit'])
@@ -4464,7 +4456,7 @@ test('settings sink: 写入后立即读，返回乐观值而非 describe 的旧�
   const gate = new Promise((r) => { release = r })
   const settings = {
     mutate: async () => { await gate },
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 3, value: { ...store } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 3, value: { ...store } }]),
   }
   const sink = createSettingsSink({ settings }, 'ponytail')
   sink.writeDisabled(['ponytail-audit'])
@@ -4487,7 +4479,7 @@ test('settings sink: 重叠写不携带过期 revision，settle 后携带 descri
   const calls = []
   const warnings = []
   const settings = {
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: serverRevision, value: { ...store } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: serverRevision, value: { ...store } }]),
     mutate: async (ns, ops, expectedRevision) => {
       calls.push(expectedRevision)
       if (expectedRevision !== undefined && expectedRevision !== serverRevision) {
@@ -4565,7 +4557,7 @@ test('settings sink: mutate 同步抛错时 pendingWrites 必须复位，读路�
       if (throwSync) throw new Error('revision conflict (同步校验失败)')
       return Promise.resolve({ value: { revision: 2, defaultMode: store.defaultMode, disabledSkills: [...store.disabledSkills] } })
     },
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 9, value: { ...store } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 9, value: { ...store } }]),
   }
   const warnings = []
   const sink = createSettingsSink({ settings }, 'ponytail', { logger: { warn: (m) => warnings.push(m) } })
@@ -4604,7 +4596,7 @@ test('R-13: settings sink 同步抛错必须回收命令层乐观值（onWriteRe
   let rejected = 0
   const settings = {
     mutate: () => { throw new Error('schema 校验失败（同步）') },
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 4, value: { ...store } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 4, value: { ...store } }]),
   }
   const sink = createSettingsSink({ settings }, 'ponytail', {
     logger: { warn: () => {} },
@@ -5380,7 +5372,7 @@ test('第21轮 #18: settings 异步拒绝后，current、flag 与跟随型会话
   let rejectModeWrite
   const modeWriteGate = new Promise((_, reject) => { rejectModeWrite = reject })
   const settings = {
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 1, value: { defaultMode: 'lite', disabledSkills: [] } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 1, value: { defaultMode: 'lite', disabledSkills: [] } }]),
     // 宿主对 defaultMode 写入一律异步拒绝（schema 校验 / 上层补丁覆盖）
     mutate: (_ns, ops) => (
       ops.some((op) => op.path[0] === 'defaultMode')
@@ -5444,7 +5436,7 @@ test('第21轮 #18: 只有 defaultMode 被拒才通知命令层回滚，disabled
   let rejected = 0
   const settings = {
     mutate: async () => { throw new Error('宿主拒绝') },
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 1, value: {} }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 1, value: {} }]),
   }
   const sink = createSettingsSink({ settings }, 'ponytail', {
     logger: { warn: () => {} },
@@ -5481,7 +5473,7 @@ test('第22轮 #6: sink 实例卸载后，异步拒绝回执不得再回调命�
     const gate = new Promise((_, reject) => { rejectWrite = reject })
     const settings = {
       mutate: () => gate,
-      describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 1, value: { defaultMode: 'full', disabledSkills: [] } }] }),
+      describe: () => ([{ ns: 'ponytail', revision: 1, value: { defaultMode: 'full', disabledSkills: [] } }]),
     }
     const state = { alive: true, rejected: 0 }
     const sink = createSettingsSink({ settings }, 'ponytail', {
@@ -5519,7 +5511,7 @@ test('第22轮 #6 接线: apply 把 sink 存活标记交给 settings sink，卸�
   let rejectModeWrite
   const modeWriteGate = new Promise((_, reject) => { rejectModeWrite = reject })
   const settings = {
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 1, value: { defaultMode: 'lite', disabledSkills: [] } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 1, value: { defaultMode: 'lite', disabledSkills: [] } }]),
     mutate: (_ns, ops) => (
       ops.some((op) => op.path[0] === 'defaultMode')
         ? modeWriteGate
@@ -5798,7 +5790,7 @@ test('第25轮 #21: 写入被拒且 describe 不可用时，读路径回退最�
     mutate: async () => { throw new Error('宿主拒绝') },
     describe: () => {
       if (describeFails) throw new Error('describe down')
-      return { namespaces: [{ ns: 'ponytail', revision: 2, value: { ...store } }] }
+      return [{ ns: 'ponytail', revision: 2, value: { ...store } }]
     },
   }
   const sink = createSettingsSink({ settings }, 'ponytail', { logger: { warn: () => {} } })
@@ -5821,7 +5813,7 @@ test('第25轮 #21: 旧写入被拒不得回滚更新写入的乐观值', async 
       if (call === 1) return first
       for (const op of ops) store[op.path[0]] = op.value
     },
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 3, value: { ...store } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 3, value: { ...store } }]),
   }
   const sink = createSettingsSink({ settings }, 'ponytail', { logger: { warn: () => {} } })
   sink.writeDefaultMode('ultra')
@@ -5846,7 +5838,7 @@ test('第31轮 #14: set 写入被拒不得重定会话基线（ADR-0012 只在 u
   let rejectModeWrite
   const modeWriteGate = new Promise((_, reject) => { rejectModeWrite = reject })
   const settings = {
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 1, value: { defaultMode: 'lite', disabledSkills: [] } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 1, value: { defaultMode: 'lite', disabledSkills: [] } }]),
     mutate: (_ns, ops) => (ops.some((op) => op.path[0] === 'defaultMode') ? modeWriteGate : Promise.resolve()),
   }
   const ctx = {
@@ -5900,7 +5892,7 @@ test('第31轮 #14: 拒绝回调携带原始 ops，只有 unset 才允许重定�
   const seen = []
   const settings = {
     mutate: async () => { throw new Error('宿主拒绝') },
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 1, value: { defaultMode: 'lite', disabledSkills: [] } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 1, value: { defaultMode: 'lite', disabledSkills: [] } }]),
   }
   const sink = createSettingsSink({ settings }, 'ponytail', {
     logger: { warn: () => {} },
@@ -5997,7 +5989,7 @@ test('第31轮 #16: 被更新写入取代的旧写入被拒时不得回调命令
       if (call === 1) return first
       for (const op of ops) store[op.path[0]] = op.value
     },
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 3, value: { ...store } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 3, value: { ...store } }]),
   }
   let rejected = 0
   const sink = createSettingsSink({ settings }, 'ponytail', {
@@ -6021,7 +6013,7 @@ test('第31轮 #16 接线: 旧写入迟到被拒不得清掉新写入的 patchOv
   let rejectFirst
   const firstGate = new Promise((_, reject) => { rejectFirst = reject })
   const settings = {
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: 1, value: { defaultMode: 'lite', disabledSkills: [] } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: 1, value: { defaultMode: 'lite', disabledSkills: [] } }]),
     mutate: (_ns, ops) => {
       const op = ops.find((o) => o.path[0] === 'defaultMode')
       return op && op.value === 'ultra' ? firstGate : Promise.resolve()
@@ -6078,7 +6070,7 @@ test('第32轮 #5: 卸载后的写入回执不再 describe() 旧 settings 服务
       mutate,
       describe: () => {
         describeCalls += 1
-        return { namespaces: [{ ns: 'ponytail', revision: 1, value: { defaultMode: 'full', disabledSkills: [] } }] }
+        return [{ ns: 'ponytail', revision: 1, value: { defaultMode: 'full', disabledSkills: [] } }]
       },
     }
     let rejected = 0
@@ -6171,7 +6163,7 @@ test('第33轮 #5: 写入围栏现读 revision，不复用面板写入前的缓�
   const fences = []
   const warnings = []
   const settings = {
-    describe: () => ({ namespaces: [{ ns: 'ponytail', revision: serverRevision, value: { ...store } }] }),
+    describe: () => ([{ ns: 'ponytail', revision: serverRevision, value: { ...store } }]),
     // 宿主语义：携带的 expectedRevision 与 descriptor.revision 不等即抛冲突。
     mutate: async (ns, ops, expectedRevision) => {
       fences.push(expectedRevision)
@@ -7205,7 +7197,7 @@ test('A-R3 #02c: 构造 found=false 但写前刷新成功时仍带最新 revisio
     describe: () => {
       if (firstDescribe) {
         firstDescribe = false
-        return { namespaces: [] }
+        return []
       }
       return [{ ns: 'ponytail', revision: serverRevision, value: { ...store } }]
     },

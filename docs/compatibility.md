@@ -57,12 +57,12 @@ effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} 
 
 宿主只读两处：`engines.dsh`（有则**独占判定**、peer 全旁路），否则只校验 `@deepseek-ai/dsh*` 前缀的 peer。`@deepseek-ai/cordis`、`@deepseek-ai/schemastery` 不参与判定。
 
-本插件声明 `engines.dsh: ">=0.3.0-0 <=0.3.99"`，因此判定只看这一条。
+本插件声明 `engines.dsh: ">=0.4.0-alpha.1 <=0.4.99"`，因此判定只看这一条。
 
-下界用 `0.3.0-0` 而非字面 `0.3.0`：字面 `>=0.3.0` 在 `includePrerelease` 判定下会拒掉
-一个具体的预发布例子 `0.3.0-rc.2`（实测 `satisfies('0.3.0-rc.2','>=0.3.0',includePrerelease)=false`）；
-`-0` 表示放行 0.3.0 整条预发布线（alpha/rc）到正式版 `0.3.0`，但拒绝一切 `<0.3.0`。
-上界 `<=0.3.99` 放行 `0.3.x` 全部补丁、拒绝 `0.3.100` 与 `0.4.0`；不再用钉死某个 rc
+下界用 `0.4.0-alpha.1` 而非字面 `0.4.0`：字面 `>=0.4.0` 在 `includePrerelease` 判定下会拒掉
+当前发布的预发布版本 `0.4.0-alpha.1`（实测 `satisfies('0.4.0-alpha.1','>=0.4.0',includePrerelease)=false`）；
+带预发布后缀放行 0.4.0 整条预发布线（alpha/rc）到正式版 `0.4.0`，但拒绝一切更早版本与旧 0.3 线。
+上界 `<=0.4.99` 放行 `0.4.x` 全部补丁、拒绝 `0.5.0`；旧 0.3 支持已移除，不再用钉死某个 rc
 的精确端点（宿主每发一个 rc 都要跟着抬端点的旧纪律随之退役）。
 
 预发布版本必须带 `includePrerelease: true` 才判得对。

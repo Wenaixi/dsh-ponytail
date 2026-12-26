@@ -45,13 +45,13 @@ export interface ConfigWriteOp {
 /** settings 服务的最小表面；只声明本模块真正用到的三个方法。 */
 export interface SettingsLike {
   /**
-   * 官方 settings 服务的写入面。0.3.0-rc.4 的进程内实现返回 Promise<void>
-   * （dsh-settings 的 SettingsForms.mutate，packages/settings/settings/src/index.ts:370），
+   * 官方 settings 服务的写入面。0.4.0-alpha.1 的进程内实现返回 Promise<void>
+   * （dsh-settings 的 SettingsForms.mutate），
    * 回执里没有 revision；revision 只能经 describe() 读取。只有 Remote 侧的
    * SettingsController 才返回 namespaceView，不要按它写。
    */
   mutate(ns: string, ops: ConfigWriteOp[], expectedRevision?: number): Promise<void>
-  describe(options?: { redactSecrets?: boolean }): { namespaces?: { ns: string; value?: unknown }[] } | unknown[]
+  describe(options?: { redactSecrets?: boolean }): { ns: string; revision?: number; value?: unknown }[]
   update?(ns: string, patch: Record<string, unknown>, expectedRevision?: number): Promise<unknown>
 }
 
@@ -80,11 +80,7 @@ function namespaceOf(
   describeResult: unknown,
   namespace: string,
 ): { found: boolean; revision?: number; value: Record<string, unknown> } {
-  const namespaces = (
-    Array.isArray(describeResult)
-      ? describeResult
-      : (describeResult as { namespaces?: { ns: string; revision?: number; value?: unknown }[] } | undefined)?.namespaces ?? []
-  ) as { ns: string; revision?: number; value?: unknown }[]
+  const namespaces = (Array.isArray(describeResult) ? describeResult : []) as { ns: string; revision?: number; value?: unknown }[]
   const row = namespaces.find((item) => item?.ns === namespace)
   const value = row?.value !== null && typeof row?.value === 'object'
     ? (row.value as Record<string, unknown>)
