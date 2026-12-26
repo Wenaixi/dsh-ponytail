@@ -8,6 +8,25 @@
 
 > 上游参考：DietrichGebert/ponytail 4.10.3（参考快照；本地版本独立演进）
 
+## [Unreleased]
+
+### Changed
+
+- **DSH 开发依赖对齐 0.4.0-alpha.1 并收窄支持线**：`engines.dsh` 由 `>=0.3.0-0 <=0.3.99` 改为
+  `>=0.4.0-alpha.1 <=0.4.99`，只支持 0.4.0 整条线（含预发布与正式版），旧 0.3 线兼容已移除；
+  `engines.node` 保持 `^24.22.3 || >=26.13.1`。peerDependencies 的 cordis / schemastery 对齐宿主随带的
+  `^4.2.2-alpha.4` / `^3.20.2-alpha.4`，DSH 系 peer 收窄为 `>=0.4.0-alpha.1 <=0.4.99`。
+  devDependencies 升到 `@deepseek-ai/cordis@4.2.2-alpha.4`、`@deepseek-ai/schemastery@3.20.2-alpha.4`、
+  `@deepseek-ai/dsh-skill@0.4.0-alpha.1`、`@deepseek-ai/dsh-typert-protocol@0.4.0-alpha.1`；
+  根目录 `pnpm-workspace.yaml` 增加 cordis / schemastery 的 overrides，消除 dsh-llm 传递依赖把
+  schemastery 解析成 alpha.3 的双实例。
+
+### Removed
+
+- **旧宿主兼容分支**：移除 settings presentation 策略接口的存在性守卫（0.4.0-alpha.1 的 settings 服务必有
+  `configure`），并移除 `describe()` 返回旧 `{ namespaces }` 对象形状的回退（新版固定返回 descriptors 数组）；
+  测试桩与行为测试 C36 同步迁到 0.4 版本表与数组契约。
+
 ## [5.6.14] - 2026-12-22
 
 ### Changed

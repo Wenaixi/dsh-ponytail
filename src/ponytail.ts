@@ -191,7 +191,7 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
   // 宿主语言偏好：locale 命名空间的 volatile 字段 preference（dsh-client-locale）。
   // 只在用户于宿主设置里显式选过语言时落盘（浏览器 navigator.language 探测不落盘、
   // 宿主侧读不到，因此不作为对齐源）。describe() 在 dsh-settings 返回 descriptors 数组
-  // （含 ns/value），createSettingsSink 的 SettingsLike 形状兼容数组与 { namespaces } 两种。
+  // （含 ns/value），本插件直接按数组读取，不再兼容旧的 { namespaces } 对象形状。
   // 注意：settings 不在本插件 inject 列表（headless/CLI 组合没有该服务，不能 PENDING），
   // 而属性读未 inject 的兄弟 fiber 服务在 cordis get trap 里走 isolate 隔离会抛错
   // （cannot get property "settings" without inject，readService 吞掉变 undefined）。
@@ -219,7 +219,7 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
       // （第35轮 #17）。宿主 describe() 默认返回原值，其它插件的密钥明文会因此
       // 被物化进本进程内存。redactSecrets 只影响 secret role 的字段，不影响本插件读的值。
       const described = svc.describe({ redactSecrets: true })
-      const rows = Array.isArray(described) ? described : (described as { namespaces?: unknown } | undefined)?.namespaces
+      const rows = described
       if (!Array.isArray(rows)) {
         ctx.logger.debug('[ponytail] 宿主语言读取：describe 返回非数组，回退 zh')
         return undefined
@@ -459,24 +459,22 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
   // effect 必须挂在注入子级 sctx 上：settings 每次重载都会重跑本回调，挂外层会让
   // configure 层层叠加、旧服务实例被保留到插件卸载。但 owner 必须是外层 ctx.fiber：
   // 宿主 describe() 按条目根 fiber 查 presentation 策略，注入子 fiber 永远命中不到条目。
-  // ctx.inject 在裁剪宿主 / mock 上可能缺失，缺失时只是没有自动页需要抑制。
+  // ctx.inject 在最小 mock 上可能缺失；正式宿主必然提供，缺失时没有自动页需要抑制。
   if (typeof ctx.inject === 'function') {
     ctx.inject(['settings'], (sctx) => {
       const settings = (sctx as unknown as {
-        settings?: {
-          configure?: (presentation: { auto?: boolean }, owner: unknown) => () => void
+        settings: {
+          configure: (presentation: { auto?: boolean }, owner: unknown) => () => void
           mutate?: (...args: unknown[]) => unknown
         }
       }).settings
-      // 旧宿主 / 精简桩可能没有 presentation 策略接口：没有自动页需要抑制，平滑跳过。
-      if (typeof settings?.configure === 'function') {
-        sctx.effect(
-          () => settings.configure!({ auto: false }, ctx.fiber),
-          'ponytail: settings presentation',
-        )
-      }
+      // 0.4.0-alpha.1 的 settings 服务必有 presentation 策略接口，直接登记禁用自动页。
+      sctx.effect(
+        () => settings.configure({ auto: false }, ctx.fiber),
+        'ponytail: settings presentation',
+      )
       // 只有具备写入面的真实服务才接管配置通道；精简桩也绑定生命周期清理。
-      if (settings && typeof settings.mutate === 'function') {
+      if (typeof settings.mutate === 'function') {
         const existing = activeBinding && boundService === settings ? activeBinding : null
         const binding = existing ?? attachSettings(settings)
         if (binding) {
