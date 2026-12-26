@@ -22,13 +22,16 @@ volatile 字段 `preference`（仅在用户于宿主设置里显式选过语言�
    - 未配置（volatile 引用包 undefined → 运行时 `'auto'`）：语言跟随宿主语言。
    - 去掉默认值的理由与 `defaultMode` 同构：默认值会让「配过」与「没配过」不可区分，
      诊断与面板失去判别力。
-2. **对齐源只认 `locale.preference` 的显式选择，且仅 `'en'` 触发对齐**：
-   - 浏览器 `navigator.language` 探测值不落盘、宿主侧读不到，架构上不可作为对齐源；
-   - 非法/缺失值一律兜底 zh（保持旧默认中文，不破坏中文用户现状）。
+2. **自动对齐顺序：`locale.preference` → 系统/ICU locale → 英文**（2026-12-24 修订）：
+   - 宿主显式选择优先；
+   - 未配置时读 `Intl.DateTimeFormat().resolvedOptions().locale`，近似桌面端启动时使用的系统语言；
+   - 仅主语言子标签为 `zh` 选中文，其余语言一律英文，与 DSH `FALLBACK_LOCALE='en'` 一致。
+     此前缺失值兜底 zh，导致英文界面下技能菜单仍显示中文。
 3. **对齐解析收敛在 `src/ponytail.ts` 的 `effectiveSkillLang()` 闭包，每次求值现读不缓存**：
    - 读 `settings.describe()` 的 `locale` 命名空间（dsh-settings 的 describe 返回
      descriptors 数组，含 ns/value）；
-   - 显式值优先，未配置才查宿主；无 settings 服务（headless/CLI）时 try/catch 回退 zh。
+   - 显式值优先，未配置才查宿主；解析规则挂在 `resolveHostSkillLanguage()` 纯函数上；
+   - 无 settings 服务（headless/CLI）时仍按系统 locale 解析，最终英文兜底。
 4. **宿主语言运行期变更的收敛点在 `app-boot/config-reload`**：
    - `locale` 条目的 `loader/volatile-update` 只在那条插件自己的 fiber 上广播，
      本插件收不到；宿主每次应用补丁后广播 `app-boot/config-reload`
@@ -41,7 +44,7 @@ volatile 字段 `preference`（仅在用户于宿主设置里显式选过语言�
 
 ## 影响与后果 (Consequences)
 
-- **正面收益**：英文宿主用户装完插件第一眼即为英文；中文宿主用户现状不变（兜底 zh）；
+- **正面收益**：英文宿主用户装完插件第一眼即为英文；中文宿主/系统用户继续对齐中文；
   面板能如实呈现「跟随中」而非把解析结果伪装成用户选择。
 - **兼容性**：老用户显式 zh/en 值保留、语义不变；去掉默认值只影响未配置路径，无迁移负担。
 - **已知局限（记录在案，不在本次能力内）**：斜杠菜单来源缓存只在

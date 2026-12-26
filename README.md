@@ -13,7 +13,7 @@
   <em>The best code is the code you never wrote.</em>
 </p>
 
-A DeepSeek Harness (DSH) port of [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), maintained independently (ADR-0010). Injects the 7-rung ladder directly into system prompts, provides 6 specialized skills, and registers zero tools.
+A DeepSeek Harness (DSH) port of [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), maintained independently (ADR-0010). Injects the smallest-complete-change prompt directly into system prompts, provides 7 specialized skills, and registers zero tools.
 
 ## What it is
 
@@ -40,7 +40,7 @@ dsh --profile <profile> --dump-config | grep -A2 ponytail
 
 ```
 /ponytail            Report the current level (does not switch)
-/ponytail full       Switch to full mode (all 7 rungs active)
+/ponytail full       Switch to full mode (default complete rules)
 /ponytail lite       Do the bare minimum
 /ponytail ultra      Challenge the requirement itself first
 /ponytail off        Disable injection
@@ -51,6 +51,15 @@ stop ponytail        Equivalent to off (exact match)
 Persisted defaults accept `off`, `lite`, `full`, and `ultra`. `review` is a temporary pointer mode triggered by `/ponytail-review` and is not stored as a default or session baseline. Bare `/ponytail` only reports the current level; `stop ponytail` and `/ponytail off` switch the current session off.
 
 Intensity levels reset on each new session according to `env > Profile patch > fallback full`. Therefore, `/ponytail <level>` is session-scoped. To persist across restarts and new sessions, use `/ponytail default <level>`. `PONYTAIL_DEFAULT_MODE` is captured once when the plugin is applied; changing or removing it at runtime takes effect after the profile is reloaded or the host restarted. Profile patch values are read live when the settings service reports changes.
+
+### Composer dock strip
+
+The plugin adds a strip above the composer (`conversation.input.dock`, id `ponytail-qstrip`). It starts in the one-row compact view and expands on demand:
+
+- **Compact** is the default view: the current session level, cost total with last-turn (or average) cost, agent time, turn count, and **Review / Audit / Board / Details** on one row. **Details** expands the strip.
+- The expanded view exposes **off / lite / full / ultra**. Clicking one submits `/ponytail <mode>` as a normal user command in the current session, matching Ponytail's Claude Code band: the switch stays visible in the conversation and Ponytail's own command handler remains the single source of logic. `ctx.remote.ponytail.sessionMode` is only used to read the active level; the profile-wide default stays under the settings panel. **Copy** copies the last assistant reply. **Review**, **Audit**, and **Board** run `/ponytail-review`, `/ponytail-audit`, and `/ponytail-gain` when the composer is empty and idle. Mode and quick-action buttons are disabled while a draft or attachments exist or a turn is running, so a click never discards input; the reason remains available as each button's tooltip, with no extra hint line to shift the layout. **Compact** collapses the strip and never sends `/compact` or changes composer input.
+- **tokens** and **agent time** come from the `tokenUsage` and `sessionStats` session projections; agent time is model plus tool wall time, averaged per completed turn. **cost**, its sparkline, and the compact cost readings price provider-reported token buckets using built-in published USD rates as the primary path for all providers (direct DeepSeek API, OpenCode, CommandCode, and other listed models). A provider-native `commandCodeTurnCost` projection is used only when a model is missing from the rate table. The sparkline uses per-turn assistant usage for the latest 24 priced turns. Cost stays hidden when neither a known rate nor a native projection exists. No separate cost plugin is required.
+- **tests** reads the latest completed shell test run in the conversation (Node's test runner, Vitest, Jest, pytest, Cargo, Go, dotnet, and Mocha summaries). Passing counts are green, failures or non-zero exits are red, and a later file-editing tool call marks the result stale until tests are run again. The column is hidden until a test run exists; once one does, the compact strip shows its pass/fail chip in place of the turn count.
 
 ### Zero Cache Miss Architecture
 
@@ -66,22 +75,23 @@ Exceptions and boundaries: explicitly resetting to the default (`unset` in the p
 
 | Skill | Description |
 |---|---|
-| `/ponytail` | Core mode: 7-rung ladder, lazy senior dev mindset |
-| `/ponytail-review` | Over-engineering code review: hunt for code that can be deleted |
-| `/ponytail-audit` | Whole-repo complexity audit, ranked by deletion yield |
-| `/ponytail-debt` | Harvest `ponytail:` comments into an actionable debt ledger |
-| `/ponytail-gain` | Minimal metrics dashboard showing code reduction benchmarks |
+| `/ponytail` | Core mode: smallest complete change, lazy senior dev mindset |
+| `/ponytail-review` | Quality review of a change: bugs, security, load, tests, speed, and code to cut |
+| `/ponytail-audit` | Whole-repo quality audit, ranked with concrete fixes |
+| `/ponytail-debt` | Harvest `shortcut:` (and older `ponytail:`) comments into a debt ledger |
+| `/ponytail-gain` | Measured-impact scoreboard from the agentic benchmark |
+| `/ponytail-task-to-pr` | Turn a task into a reviewed GitHub PR, up to 10 review rounds; runs only when called |
 | `/ponytail-help` | Quick reference card for modes, commands, and skills |
 
 ## Skill Bodies and Description Languages
 
 Skill bodies are based on the upstream DietrichGebert/ponytail English originals and carry registered local rewrites (DSH host adaptations and measured corrections). The per-skill rewrite list lives in [`docs/upstream-rewrites.md`](https://github.com/Wenaixi/dsh-ponytail/blob/main/docs/upstream-rewrites.md) and is asserted by `scripts/verify.mjs`, so an upstream sync cannot silently overwrite a local fix.
 
-Model catalog views and configuration forms share the exact same description string, governed by `skillDescriptionLang` (three-state: explicit Chinese `zh` / explicit English `en` / unconfigured `auto`). When unconfigured, it follows the host's `locale.preference` (English triggers English alignment; others default to Chinese). Explicit selection locks the language. Canonical descriptions reside in `skills/descriptions.zh.json` and `skills/descriptions.en.json`, served live via `ctx.remote.ponytail.snapshot()`. When a description entry is missing or its file cannot be read, that item falls back to the built-in short description for the current language, then to the skill's `SKILL.md` frontmatter, and finally to its id; the panel and model catalog share this path.
+Model catalog views and configuration forms share the exact same description string, governed by `skillDescriptionLang` (three-state: explicit Chinese `zh` / explicit English `en` / unconfigured `auto`). When unconfigured, it follows the host's explicit `locale.preference`; if that is unset, it reads the OS/ICU locale used by the desktop process, selecting Chinese only for a `zh` primary language subtag and falling back to English otherwise, matching DSH's own English fallback. Explicit selection locks the language. Canonical descriptions reside in `skills/descriptions.zh.json` and `skills/descriptions.en.json`, served live via `ctx.remote.ponytail.snapshot()`. When a description entry is missing or its file cannot be read, that item falls back to the built-in short description for the current language, then to the skill's `SKILL.md` frontmatter, and finally to its id; the panel and model catalog share this path.
 
 ## Configuration Panel
 
-The card detail view provides an embedded settings panel: intensity level control, toggle switches for all 6 skills (disabling the main `ponytail` skill turns off the entire ladder injection and mode reminders), a one-click reset button, and a 3-tier priority diagnostic chain displaying environment variables, profile patches, and built-in fallbacks with their active hit states. The reset confirmation names the deployment-default level that will apply after reset, or explains that an environment lock keeps the runtime level unchanged.
+The card detail view provides an embedded settings panel: intensity level control, toggle switches for all 7 skills (disabling the main `ponytail` skill turns off the entire prompt injection and mode reminders), a one-click reset button, and a 3-tier priority diagnostic chain displaying environment variables, profile patches, and built-in fallbacks with their active hit states. The reset confirmation names the deployment-default level that will apply after reset, or explains that an environment lock keeps the runtime level unchanged.
 
 The level segmented control reflects only the actual persisted configuration. When `defaultMode` is not configured in the patch, the control highlights the appended `unset` segment. The currently active runtime level is displayed distinctly in the diagnostic header text.
 

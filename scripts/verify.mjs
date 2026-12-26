@@ -145,10 +145,10 @@ for (const dir of skillDirs) {
   }
 }
 
-console.log(`\n[verify] expected 6 skills, found ${skillDirs.length} -> ${skillDirs.length === 6 ? 'PASS' : 'FAIL'}`)
-if (skillDirs.length !== 6) ok = false
+console.log(`\n[verify] expected 7 skills, found ${skillDirs.length} -> ${skillDirs.length === 7 ? 'PASS' : 'FAIL'}`)
+if (skillDirs.length !== 7) ok = false
 
-const expected = ['ponytail', 'ponytail-audit', 'ponytail-debt', 'ponytail-gain', 'ponytail-help', 'ponytail-review']
+const expected = ['ponytail', 'ponytail-audit', 'ponytail-debt', 'ponytail-gain', 'ponytail-help', 'ponytail-review', 'ponytail-task-to-pr']
 for (const n of expected) {
   if (!skillDirs.includes(n)) { console.error(`[verify] missing expected skill: ${n}`); ok = false }
 }
@@ -168,6 +168,7 @@ const checks = [
   'package.json',
   'skills/ponytail/SKILL.md',
   'skills/ponytail-review/SKILL.md',
+  'skills/ponytail-task-to-pr/SKILL.md',
   'skills/descriptions.zh.json',
   'skills/descriptions.en.json',
 ]
@@ -202,16 +203,18 @@ for (const f of (await readdir(srcDir)).filter(f => f.endsWith('.ts'))) {
 if (badTool) { console.error(`[verify] FAIL: found tool registration (must not register tools): ${badTool}`); ok = false }
 else console.log('[verify] ✓ no tool registration')
 
-// UI 落点门禁：本插件只在「插件卡片详情」提供配置面板（plugins.bundle.config，key 为包名）。
+// UI 落点门禁：本插件只在「插件卡片详情」提供配置面板（plugins.bundle.config，key 为包名），
+// 并在会话输入区上方提供常驻工作条（conversation.input.dock，id 为 ponytail-qstrip）。
 // 2026-10-04 实测确认：宿主 listBundles 的 name 即包名，卡片详情页按 entryKey 匹配即可命中。
-// 禁止再往 settings.section / sidebar.footer.action / shell.overlay / plugins.item 等位置加落点——
-// 那些会让同一个面板在设置窗口、侧边栏、插件页重复出现，属用户明确拒绝的 UI 污染。
+// 禁止再往 settings.section / sidebar.footer.action / shell.overlay / plugins.item 等位置加落点。
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const clientSrc = await readFile(join(rootDir, 'scripts', 'build-client.mjs'), 'utf8')
 const stripComments = (code) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
 const clientCode = stripComments(clientSrc)
+const dockSrc = stripComments(await readFile(join(rootDir, 'src', 'client-dock.js'), 'utf8'))
+const clientLocaleCode = clientCode + '\n' + dockSrc
 const slotCalls = [...clientCode.matchAll(/ctx\.slots\.inject\(\s*(['"`])([^'"`]+)\1/g)].map((m) => m[2])
-const allowed = ['plugins.bundle.config']
+const allowed = ['plugins.bundle.config', 'conversation.input.dock']
 const extra = slotCalls.filter((s) => !allowed.includes(s))
 // 插槽 key 必须等于发布包名（当前仓库只维护 scoped 包名，构建期从 package.json 注入），
 // 判据为「要么是未插值的字面量包名，要么是构建期注入的 PACKAGE_NAME」，
@@ -225,7 +228,7 @@ if (extra.length > 0) {
   console.error('[verify] FAIL: plugins.bundle.config 未以包名为 key 注册')
   ok = false
 } else {
-  console.log('[verify] ✓ client registers exactly one UI slot: plugins.bundle.config (key = 包名)')
+  console.log('[verify] ✓ client UI slots: plugins.bundle.config (key = 包名) + conversation.input.dock (ponytail-qstrip)')
 }
 // 客户端 i18n 接入反向断言：面板文案必须经 ctx.locale 双语字典（C6），
 // 产物构建脚本不得回退到硬编码中文文案（t( 调用之外无中文字符串字面量，字典 JSON 除外）。
@@ -263,11 +266,11 @@ const zhDict = JSON.parse(await readFile(join(rootDir, 'locale', 'zh.json'), 'ut
 const enDict = JSON.parse(await readFile(join(rootDir, 'locale', 'en.json'), 'utf8'))
 const resolveKey = (dict, key) => dict[key]
 const LOCALE_KEY_NAMESPACES = [
-  'button', 'chain', 'confirm', 'error', 'lang', 'level', 'location',
+  'button', 'chain', 'confirm', 'dock', 'error', 'lang', 'level', 'location',
   'mode', 'panel', 'priority', 'problem', 'skills', 'state', 'toast',
 ]
 const consumedKeyLiterals = new Set(
-  [...clientCode.matchAll(/["']([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9_]+)+)["']/g)]
+  [...clientLocaleCode.matchAll(/["']([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9_]+)+)["']/g)]
     .map((m) => m[1])
     .filter((key) => LOCALE_KEY_NAMESPACES.some((ns) => key.startsWith(ns + '.'))),
 )
@@ -278,7 +281,7 @@ const DYNAMIC_LOCALE_KEYS = {
 }
 const dynamicConsumedKeys = new Set()
 for (const [ns, suffixes] of Object.entries(DYNAMIC_LOCALE_KEYS)) {
-  if (!clientCode.includes(`"${ns}." +`)) continue
+  if (!clientLocaleCode.includes(`"${ns}." +`)) continue
   for (const suffix of suffixes) dynamicConsumedKeys.add(`${ns}.${suffix}`)
 }
 const requiredKeys = [...new Set([...consumedKeyLiterals, ...dynamicConsumedKeys])].sort()
@@ -383,7 +386,7 @@ const officialConfigChecks = [
   ['远程通道不含写端点（写操作归 settings）', !/@Remote\(\s*['"](set|write|update|reset|toggle)['"]\s*\)/.test(remoteSrc)],
   ['技能描述语言为无默认值的 volatile 字段（未配置与显式 zh 可区分，跟随宿主；读侧 resolveSkillLang 归一）', /skillDescriptionLang: Schema\.any\(\)\.volatile\(\)/.test(hostSrc) && !/skillDescriptionLang:\s*Schema[^\n]*\.default\(/.test(hostSrc)],
   ['技能元数据随远程通道提供（readSkillMeta 按语言下发）', /export function readSkillMeta\(\s*lang\?: SkillLang[,)]/.test(remoteSrc)],
-  ['远程快照携带技能描述语言与 6 项元数据', /skills: readSkillMeta\(skillLang\)/.test(hostSrc)],
+  ['远程快照携带技能描述语言与 7 项元数据', /skills: readSkillMeta\(skillLang\)/.test(hostSrc)],
   ['描述语言变更触发技能目录失效（否则模型侧读旧语言）', /touched\.has\('skillDescriptionLang'\)/.test(hostSrc)],
   ['src/ponytail-http.ts 已删除（不再有自制端点）', !existsSync(join(rootDir, 'src', 'ponytail-http.ts'))],
   ['宿主不再注入 webServer', !/webServer/.test(hostSrc)],
