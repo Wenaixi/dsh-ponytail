@@ -1,6 +1,6 @@
 {
   "name": "@wenaixi/dsh-ponytail",
-  "version": "5.7.0",
+  "version": "5.8.0",
   "description": "DeepSeek Harness plugin: DietrichGebert/ponytail lazy senior mode port, 7 skills with bilingual descriptions & per-skill toggles, zero tools, zero-cache-miss | DeepSeek Harness 插件：DietrichGebert/ponytail 懒人 senior 模式移植，7 个技能描述双语自由切换，各个技能自由开关，零 tool 注册，全场景零缓存破坏",
   "type": "module",
   "main": "lib/ponytail.js",

@@ -43,7 +43,7 @@ if (!changelog.includes('## [' + pkg.version + ']')) failures.push('CHANGELOG �
 // ADR-0010 决策 3：CHANGELOG 顶部是外部贡献者随包能看到的唯一参考快照，
 // 必须在前 10 行内写出上游参考版本；静默消失等于版本对照失效。
 const changelogHead = changelog.split('\n').slice(0, 10).join('\n')
-if (!changelogHead.includes('4.10.3')) failures.push('CHANGELOG 前 10 行缺少上游参考快照 4.10.3（ADR-0010 决策 3）')
+if (!changelogHead.includes('5.4.0')) failures.push('CHANGELOG 前 10 行缺少上游参考快照 5.4.0（ADR-0010 决策 3）')
 
 const publish = await read('.github/workflows/publish.yml')
 const ciWorkflow = await read('.github/workflows/ci.yml')
@@ -123,7 +123,7 @@ for (const text of ['5.0.0', '4.10.3', '独立', '不再由版本脚本生成'])
 // 存在时必须写全「上游参考」与「独立演进」，否则维护者失去版本对照。
 const memory = await read('CLAUDE.md').catch(() => null)
 if (memory !== null) {
-  for (const text of ['上游参考', '独立演进', '4.10.3']) {
+  for (const text of ['上游参考', '独立演进', '5.4.0']) {
     if (!memory.includes(text)) failures.push('CLAUDE.md 缺少版本对照项：' + text)
   }
 }
