@@ -23,7 +23,7 @@ Features a **Zero Cache Miss Architecture** (ADR-0012): once a session is activa
 
 ## Install
 
-Needs the DSH runtime (`npm i -g @deepseek-ai/dsh`). Node and pnpm floors are in the badges above. Examples use the `web` profile; substitute your own profile name.
+Needs the DSH runtime (`>=0.4.0-alpha.1 <=0.4.99`, `npm i -g @deepseek-ai/dsh`); the old 0.3.x line is no longer supported. Node and pnpm floors are in the badges above. Examples use the `web` profile; substitute your own profile name.
 
 ```bash
 # Install

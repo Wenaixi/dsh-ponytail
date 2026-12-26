@@ -23,7 +23,7 @@
 
 ## 安装
 
-需要先装 DSH 运行时（`npm i -g @deepseek-ai/dsh`），Node 和 pnpm 的最低版本见上方徽章。下面的示例用 `web` 这个 profile，换成你自己的 profile 名即可。
+需要先装 DSH 运行时（`>=0.4.0-alpha.1 <=0.4.99`，安装命令 `npm i -g @deepseek-ai/dsh`），旧 0.3.x 线已不再支持；Node 和 pnpm 的最低版本见上方徽章。下面的示例用 `web` 这个 profile，换成你自己的 profile 名即可。
 
 ```bash
 # 安装

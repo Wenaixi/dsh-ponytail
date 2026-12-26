@@ -10,6 +10,8 @@
 
 ## [Unreleased]
 
+## [5.7.0] - 2026-12-26
+
 ### Changed
 
 - **DSH 开发依赖对齐 0.4.0-alpha.1 并收窄支持线**：`engines.dsh` 由 `>=0.3.0-0 <=0.3.99` 改为
@@ -629,7 +631,8 @@
 
 - 首个 DSH 移植版本：单一插件包，`dsh.bundle.patch` 挂载，`PONYTAIL_DEFAULT_MODE` 三级回退且 `review` 不可作默认，全部文案中文化，触发词兼容中英文。
 
-[Unreleased]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.14...HEAD
+[Unreleased]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.7.0...HEAD
+[5.7.0]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.14...v5.7.0
 [5.6.14]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.13...v5.6.14
 [5.6.13]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.12...v5.6.13
 [5.6.12]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.11...v5.6.12
