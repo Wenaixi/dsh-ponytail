@@ -6,9 +6,39 @@
 
 > 章节类型说明：`Breaking` 与 `Compatible` 是本地扩展类型（分别表示破坏性变更与宿主兼容性说明），只保留在历史版本段落中，新条目只使用 Keep a Changelog 的标准类型（Added / Changed / Deprecated / Removed / Fixed / Security）。
 
-> 上游参考：DietrichGebert/ponytail 4.10.3（参考快照；本地版本独立演进）
+> 上游参考：DietrichGebert/ponytail 5.4.0（参考快照；本地版本独立演进）
 
 ## [Unreleased]
+
+## [5.8.0] - 2026-12-26
+
+### Added
+
+- **Composer dock 工作条**：在会话输入框上方新增常驻工作条（`conversation.input.dock`，id `ponytail-qstrip`，`order: 1000`）。
+  默认紧凑单行显示当前会话档位、费用（最近一轮或平均）、Agent 用时、轮次及 `Review / Audit / Board / Details`；
+  展开后显示档位按钮、费用迷你趋势图（最近 24 个已计价轮次）、tokens/轮次/用时读数与测试结果列。
+  档位与快捷动作通过输入区正常命令通道提交，测试列在无测试记录时隐藏；新增远程方法 `sessionMode` / `setSessionMode`。
+- **新技能 `ponytail-task-to-pr`**：仅在用户显式调用时把任务从 worktree/分支、实现与测试做到 GitHub PR，
+  并用独立评审最多 10 轮处理评论（只创建 PR，不自动合并）。
+- **自动描述语言跟随宿主/系统 locale**：`skillDescriptionLang: auto` 时优先宿主 `locale.preference`，
+  未设置时读取 OS/ICU locale；仅 `zh` 主语言选中文，其余语言按 DSH 回落英文。
+
+### Changed
+
+- **技能正文与元数据同步上游 5.4.0**：更新 `ponytail`、`ponytail-review`、`ponytail-audit`、`ponytail-debt`、
+  `ponytail-gain`、`ponytail-help` 六个技能正文与双语描述，并新增第七个技能开关；
+  `docs/upstream-rewrites.md` 与两版 README 同步，`package.json` 描述更新为 7 个技能。
+- **费用估算**：以内置公开美元标准费率为所有 provider 的首选计价路径，按提供方上报的 token 桶计价；
+  `commandCodeTurnCost` 仅在模型不在费率表时回退，既无费率也无原生投影时隐藏费用区。不新增 `dsh-cost-meter` 依赖。
+- **客户端清单**：`dsh.client.inject` 增加 `@deepseek-ai/dsh-client-ui-conversation`。
+- **兼容基线保持不变**：沿用 `engines.dsh >=0.4.0-alpha.1 <=0.4.99`（只支持 DSH 0.4 线）与
+  `engines.node ^24.22.3 || >=26.13.1`；devDependencies 保持 `@deepseek-ai/cordis@4.2.2-alpha.4`（`~4.2.2-alpha.4`）、
+  `@deepseek-ai/dsh-skill@0.4.0-alpha.1`、`@deepseek-ai/dsh-typert-protocol@0.4.0-alpha.1`、
+  `@deepseek-ai/schemastery@3.20.2-alpha.4`（`~3.20.2-alpha.4`）。
+
+### Fixed
+
+- **Dock 细节**：输入时保持工作条高度稳定；无测试运行时不显示空测试列；禁用按钮保持普通光标。
 
 ## [5.7.0] - 2026-12-26
 
@@ -631,7 +661,8 @@
 
 - 首个 DSH 移植版本：单一插件包，`dsh.bundle.patch` 挂载，`PONYTAIL_DEFAULT_MODE` 三级回退且 `review` 不可作默认，全部文案中文化，触发词兼容中英文。
 
-[Unreleased]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.7.0...HEAD
+[Unreleased]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.8.0...HEAD
+[5.8.0]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.7.0...v5.8.0
 [5.7.0]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.14...v5.7.0
 [5.6.14]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.13...v5.6.14
 [5.6.13]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.12...v5.6.13
