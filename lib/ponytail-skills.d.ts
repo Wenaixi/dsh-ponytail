@@ -15,7 +15,7 @@
 /** 技能描述的语言。与 Config.skillDescriptionLang 同一取值域。 */
 export type SkillLang = 'zh' | 'en';
 /** 技能 id 列表与描述的唯一真源：skills/descriptions.{lang}.json */
-export declare const SKILL_IDS: readonly ["ponytail", "ponytail-review", "ponytail-audit", "ponytail-debt", "ponytail-gain", "ponytail-help"];
+export declare const SKILL_IDS: readonly ["ponytail", "ponytail-audit", "ponytail-debt", "ponytail-gain", "ponytail-help", "ponytail-review", "ponytail-task-to-pr"];
 /**
  * 短描述兜底：描述文件不可读时用（模型目录与面板至少有一行说明，不至于空白）。
  * 完整描述在 skills/descriptions.{lang}.json，不在此重复。

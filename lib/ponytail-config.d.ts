@@ -111,6 +111,16 @@ export type SkillLangSetting = 'zh' | 'en' | 'auto';
  */
 export declare function resolveSkillLang(raw: VolatileRef<'zh' | 'en'> | 'zh' | 'en' | undefined): SkillLangSetting;
 /**
+ * Resolve the host language for automatic skill descriptions.
+ *
+ * DSH uses an explicit locale.preference first, then the browser/native system
+ * language, and falls back to English. The Host can read the preference plus
+ * Node's ICU locale (the desktop process follows the OS language list); only
+ * a Chinese primary subtag selects Chinese, matching DSH's English fallback
+ * for every other language (including unsupported ones).
+ */
+export declare function resolveHostSkillLanguage(preference: string | undefined, systemLocale?: string): 'zh' | 'en';
+/**
  * 读一个可能是 volatile 引用、可能是裸值、也可能读到 undefined 的字段。
  *
  * 为什么必须容这三态：schemastery 对 `.volatile()` 字段无条件造出引用（其值取 schema 默认值，

@@ -56,12 +56,16 @@ export interface PonytailRemoteSnapshot {
   priority: PriorityReport
   /** 技能描述语言（服务端解析后的有效语言：显式值或按宿主对齐值；面板据此展示） */
   skillLang: SkillLang
-  /** 6 个技能元数据，描述已按 skillLang 取好 */
+  /** 7 个技能元数据，描述已按 skillLang 取好 */
   skills: SkillMeta[]
 }
 
 export interface PonytailRemoteDeps {
   snapshot(): PonytailRemoteSnapshot
+  /** Effective level of one Session (`off` when inactive). */
+  sessionMode(sessionId: string): string
+  /** Switch one Session's level; returns the effective level after the write. */
+  setSessionMode(sessionId: string, mode: string): string
 }
 
 /**
@@ -84,5 +88,15 @@ export class PonytailRemote extends TypertRemoteService {
   @Remote('snapshot')
   snapshot(): PonytailRemoteSnapshot {
     return this.deps.snapshot()
+  }
+
+  @Remote('sessionMode')
+  sessionMode(sessionId: string): string {
+    return this.deps.sessionMode(sessionId)
+  }
+
+  @Remote('setSessionMode')
+  setSessionMode(sessionId: string, mode: string): string {
+    return this.deps.setSessionMode(sessionId, mode)
   }
 }

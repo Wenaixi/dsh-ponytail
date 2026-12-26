@@ -147,24 +147,24 @@ test('render: review 返回指针文本，不读取 SKILL.md', () => {
 test('render: 无效 skillDir 回退 fallback 指令而非抛错', () => {
   const out = render(join(skillDir, '__missing__'), 'full')
   assert.ok(out.includes('PONYTAIL active - level: full'))
-  assert.ok(out.includes('## The ladder'), 'fallback 指令也应为上游英文')
+  assert.ok(out.includes('## The smallest complete change'), 'fallback 指令也应为上游英文')
 })
 
-// detectClipShape 是「裁剪形态漂移」的显式探针：上游把模式表格/示例改成别的写法时，
+// detectClipShape 是「裁剪形态漂移」的显式探针：上游把模式表格改成别的写法时，
 // 三档会静默注入同一份全文（功能不坏，缓存与成本优势消失）。这里锁死当前形态。
-test('detectClipShape: SKILL.md 的档位行被识别，每档裁剪后恰好保留一行表格与一行示例', async () => {
+test('detectClipShape: SKILL.md 的档位行被识别，每档裁剪后恰好保留本档表格行', async () => {
   const { detectClipShape, render: renderBody } = await import('../lib/ponytail-instructions.js')
   const raw = await readFileFsp(join(skillDir, 'ponytail', 'SKILL.md'), 'utf8')
   const rawShape = detectClipShape(raw)
   assert.equal(rawShape.tableRows, 3, 'SKILL.md 应有 lite/full/ultra 三行模式表格')
-  assert.equal(rawShape.exampleRows, 3, 'SKILL.md 应有 lite/full/ultra 三行示例')
-  assert.equal(rawShape.labelled, 6, '六处档位标记都必须被识别（为 0 即三档注入同一份全文）')
+  assert.equal(rawShape.exampleRows, 0, '新版上游正文不再带示例行')
+  assert.equal(rawShape.labelled, 3, '三处档位标记都必须被识别（为 0 即三档注入同一份全文）')
   for (const mode of ['lite', 'full', 'ultra']) {
     const shape = detectClipShape(renderBody(skillDir, mode))
     assert.ok(shape.labelled > 0, mode + ': 裁剪结果必须仍有可识别档位标记')
     assert.equal(shape.tableRows, 1, mode + ': 裁剪后只保留本档的表格行')
-    assert.equal(shape.exampleRows, 1, mode + ': 裁剪后只保留本档的示例行')
-    assert.equal(shape.labelled, 2, mode + ': 恰好一行表格 + 一行示例')
+    assert.equal(shape.exampleRows, 0, mode + ': 新版正文没有示例行')
+    assert.equal(shape.labelled, 1, mode + ': 恰好保留一行表格')
   }
 })
 
@@ -397,11 +397,11 @@ test('createPonytailState: syncFromFile 只落归一值，off/OFF 一律关闭�
   }
 })
 
-test('render: lite 渲染不含 ultra/full 示例行（示例行裁剪契约）', () => {
+test('render: lite 只保留 lite 模式行（模式行裁剪契约）', () => {
   const out = render(skillDir, 'lite')
-  assert.ok(out.includes('- lite:'), 'lite 渲染应包含 lite 示例行')
-  assert.ok(!out.includes('- full:'), 'lite 渲染不应包含 full 示例行')
-  assert.ok(!out.includes('- ultra:'), 'lite 渲染不应包含 ultra 示例行')
+  assert.ok(out.includes('| **lite** |'), 'lite 渲染应包含 lite 模式行')
+  assert.ok(!out.includes('| **full** |'), 'lite 渲染不应包含 full 模式行')
+  assert.ok(!out.includes('| **ultra** |'), 'lite 渲染不应包含 ultra 模式行')
 })
 
 test('list: 无 SKILL.md 的目录被跳过且不抛错（stat 删除后的失败面收敛）', async () => {
@@ -821,7 +821,7 @@ test('PonytailProvider: list() 与 get() 严格过滤禁用技能（3A 物理隐
   const candidates = await provider.list({})
   assert.ok(Array.isArray(candidates))
   const names = candidates.map(c => c.name)
-  // 6 个技能中，禁用的 2 个绝对不出现在列表中
+  // 7 个技能中，禁用的 2 个绝对不出现在列表中
   assert.strictEqual(names.includes('ponytail-review'), false)
   assert.strictEqual(names.includes('ponytail-gain'), false)
   assert.strictEqual(names.includes('ponytail'), true)
@@ -1112,7 +1112,7 @@ test('C2 技能描述: readSkillMeta 按语言取描述，两种语言都与描�
   assert.ok(tableZh && tableEn, '两份描述文件都必须可读')
   for (const lang of ['zh', 'en']) {
     const metas = readSkillMeta(lang)
-    assert.equal(metas.length, 6)
+    assert.equal(metas.length, 7)
     for (const meta of metas) {
       assert.equal(meta.description, (lang === 'zh' ? tableZh : tableEn)[meta.id],
         meta.id + ' 的 ' + lang + ' 描述必须与描述文件一致')
@@ -1141,7 +1141,7 @@ test('C2 技能元数据: 非法语言值按 zh 处理（读取器只接语言�
   const { readSkillMeta } = await import('../lib/ponytail-remote.js')
   // 传入目录式垃圾值：非法语言必须整条走 zh 路径，而不是去读 skills/<垃圾>/ 下的文件
   const metas = readSkillMeta(skillDir + '__missing__')
-  assert.equal(metas.length, 6, '非法语言同样返回 6 项元数据')
+  assert.equal(metas.length, 7, '非法语言同样返回 7 项元数据')
   assert.equal(metas[0].id, 'ponytail')
   assert.deepEqual(metas, readSkillMeta('zh'), '非法语言的结果必须与 zh 完全一致')
 })
@@ -1519,13 +1519,15 @@ test('C11 Remote 通道: 服务注册为 ponytailRemote 且命名空间为 ponyt
   // ctx.plugin() 返回 fiber：服务在 fiber commit 时才注册，必须 await 生效后再回读
   await ctx.plugin(PonytailRemote, {
     snapshot: () => ({ currentMode: 'lite', priority: { chain: [], effective: 'lite' } }),
+    sessionMode: () => 'lite',
+    setSessionMode: (_sessionId, mode) => mode,
   })
 
   const service = ctx.get('ponytailRemote')
   assert.ok(service, '必须提供 ponytailRemote 服务，否则浏览器侧 ctx.remote.ponytail 不存在')
   const marked = remoteMethods(service)
-  assert.equal(marked.length, 1, '必须恰好暴露一个端点')
-  assert.equal(marked[0].method, 'snapshot', '端点名必须是 snapshot（客户端按此调用）')
+  assert.deepEqual(marked.map((item) => item.method).sort(), ['sessionMode', 'setSessionMode', 'snapshot'],
+    '必须暴露 snapshot / sessionMode / setSessionMode 三个端点')
 
   const binding = Reflect.get(service, 'typertRemote')
   assert.equal(binding.namespace, 'ponytail', '线缆命名空间必须是 ponytail（客户端挂成 ctx.remote.ponytail）')
@@ -1540,6 +1542,8 @@ test('C11 Remote 通道: snapshot 返回当前等级与三级诊断链', async (
   const ctx = new Context()
   await ctx.plugin(PonytailRemote, {
     snapshot: () => ({ currentMode: 'lite', priority: report }),
+    sessionMode: () => 'lite',
+    setSessionMode: () => 'lite',
   })
 
   const value = ctx.get('ponytailRemote').snapshot()
@@ -1553,10 +1557,10 @@ test('C11 Remote 通道: snapshot 返回当前等级与三级诊断链', async (
   assert.equal(isRemoteJsonValue(value), true, '返回值必须能无损过线缆（否则浏览器收到后类型不符）')
 })
 
-test('C11 技能元数据: readSkillMeta 按语言下发 6 项，缺语言按 zh 处理', async () => {
+test('C11 技能元数据: readSkillMeta 按语言下发 7 项，缺语言按 zh 处理', async () => {
   const { readSkillMeta } = await import('../lib/ponytail-remote.js')
   const metas = readSkillMeta('zh')
-  assert.equal(metas.length, 6, '随包发布 6 个技能')
+  assert.equal(metas.length, 7, '随包发布 7 个技能')
   assert.ok(metas.every((m) => typeof m.description === 'string' && m.description.length > 0),
     '描述来自 skills/descriptions.zh.json，不得为空')
   assert.ok(metas.some((m) => m.id === 'ponytail-review'), '目录名即技能 id')
@@ -1565,13 +1569,13 @@ test('C11 技能元数据: readSkillMeta 按语言下发 6 项，缺语言按 zh
   assert.deepEqual(readSkillMeta(undefined), metas, '缺省语言按 zh 处理')
 })
 
-test('C11 技能元数据: 描述文件可读时 6 项描述均为非空字符串', async () => {
+test('C11 技能元数据: 描述文件可读时 7 项描述均为非空字符串', async () => {
   const { readSkillMeta, readSkillDescriptions } = await import('../lib/ponytail-remote.js')
   // 先证明走的是「文件可读」分支：否则本用例与「不可读回退 FALLBACK_DESCRIPTION」无法区分。
   assert.notEqual(readSkillDescriptions('zh'), null, '前置条件：zh 描述文件必须可读')
   const table = JSON.parse(await readFileFsp(join(skillDir, 'descriptions.zh.json'), 'utf8'))
   const metas = readSkillMeta('zh')
-  assert.equal(metas.length, 6, '描述缺失不得让面板空白')
+  assert.equal(metas.length, 7, '描述缺失不得让面板空白')
   for (const meta of metas) {
     assert.equal(meta.description, table[meta.id],
       meta.id + ' 的描述必须与 descriptions.zh.json 逐字一致，不得是兜底短描述')
@@ -1583,10 +1587,26 @@ test('C11 技能元数据: 描述文件不可读时逐项回退 FALLBACK_DESCRIP
   const { FALLBACK_DESCRIPTION } = await import('../lib/ponytail-skills.js')
   // 注入恒返回 null 的读取器 = 描述文件不可读：这正是旧测试声称覆盖却从未触发的分支
   const metas = readSkillMeta('zh', () => null)
-  assert.equal(metas.length, 6)
+  assert.equal(metas.length, 7)
   for (const meta of metas) {
     assert.equal(meta.description, FALLBACK_DESCRIPTION.zh[meta.id], meta.id + ' 必须回退到 zh 兜底短描述')
   }
+})
+
+test('C11 技能元数据: ponytail-task-to-pr 仅用户可调用且正文随包发布', async () => {
+  const { PonytailProvider } = await import('../lib/ponytail-skills.js')
+  const provider = new PonytailProvider(
+    { logger: { warn() {}, info() {}, debug() {} } },
+    { invalidate() {} },
+    { skillDir, getDescriptionLang: () => 'en' },
+  )
+  const list = await provider.list({})
+  const taskToPr = list.find((candidate) => candidate.name === 'ponytail-task-to-pr')
+  assert.ok(taskToPr, 'ponytail-task-to-pr 必须随包发布')
+  assert.deepEqual(taskToPr.invocation, { modelInvocable: false, userInvocable: true })
+  const definition = await provider.get(taskToPr, {})
+  assert.ok(definition && definition.content.includes('# Task to PR'))
+  assert.ok(definition.content.includes('Leave the PR open for'))
 })
 
 
@@ -1608,9 +1628,14 @@ test('C11 生产接线: apply 在具备 ctx.plugin 的宿主上挂载 ponytailRe
   const service = ctx.get('ponytailRemote')
   assert.ok(service, 'apply 必须挂上远程快照服务（否则浏览器侧优先级面板拿不到数据）')
   const marked = remoteMethods(service)
-  assert.equal(marked.length, 1)
-  assert.equal(marked[0].method, 'snapshot')
+  assert.deepEqual(marked.map((item) => item.method).sort(), ['sessionMode', 'setSessionMode', 'snapshot'])
   assert.equal(Reflect.get(service, 'typertRemote').namespace, 'ponytail')
+
+  assert.equal(service.sessionMode('session-a'), 'full')
+  assert.equal(service.setSessionMode('session-a', 'ultra'), 'ultra')
+  assert.equal(service.sessionMode('session-a'), 'ultra')
+  assert.equal(service.sessionMode('session-b'), 'full', '档位切换只作用于指定会话')
+  assert.throws(() => service.setSessionMode('session-a', 'bogus'), /invalid mode/)
 })
 
 test('C12 客户端产物: apply 只经官方通道接线，不发任何 HTTP 请求', async () => {
@@ -1657,7 +1682,7 @@ test('C12 客户端产物: apply 只经官方通道接线，不发任何 HTTP �
             slots: {
               inject: (name, register) => {
                 const d = register()
-                calls.slots.push({ name, key: d.options.key })
+                calls.slots.push({ name, key: d.options.key ?? d.options.id })
                 disposers.push(d)
                 return () => {}
               },
@@ -1708,8 +1733,8 @@ test('C12 客户端产物: apply 只经官方通道接线，不发任何 HTTP �
     '必须经 configForms.get("ponytail") 读官方配置')
   assert.deepEqual(calls.configForms.filter((c) => c.op === 'whileServed').map((c) => c.namespaces), [['ponytail']],
     '必须经 whileServed(["ponytail"]) 跟随命名空间')
-  assert.deepEqual(calls.slots.map((s) => s.name), ['plugins.bundle.config'], 'UI 落点唯一')
-  assert.deepEqual(calls.slots.map((s) => s.key), ['@wenaixi/dsh-ponytail'], '插槽 key 为包名')
+  assert.deepEqual(calls.slots.map((s) => s.name), ['plugins.bundle.config', 'conversation.input.dock'])
+  assert.deepEqual(calls.slots.map((s) => s.key), ['@wenaixi/dsh-ponytail', 'ponytail-qstrip'])
   assert.equal(calls.locale.length, 1, '必须注册一次双语字典')
 })
 
@@ -1950,7 +1975,7 @@ async function loadClientWithStubs(options = {}) {
   const artifact = await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'client.js'), 'utf8')
 
   const realSetTimeout = globalThis.setTimeout
-  const calls = { http: [], locale: 0, slots: [], mount: 0, mutations: [], get: 0, timers: 0, applyTail: false, configFormSubscriptions: [] }
+  const calls = { http: [], locale: 0, slots: [], mount: 0, mutations: [], get: 0, timers: 0, applyTail: false, configFormSubscriptions: [], dock: null }
   let registered = null
   const stubs = {
     react: Object.assign({
@@ -1996,10 +2021,12 @@ async function loadClientWithStubs(options = {}) {
           subscribe: () => () => {},
         },
         slots: {
-          inject: (_name, register) => {
+          inject: (name, register) => {
             // 如实执行产物给的那段：它内部调用 ctx.slots.register 并返回注册结果
-            registered = register()
-            calls.slots.push(registered.options.key)
+            const entry = register()
+            calls.slots.push(entry.options.key)
+            if (name === 'conversation.input.dock') calls.dock = entry
+            else registered = entry
             return () => {}
           },
           register: (opts, component) => ({ options: opts, component }),
@@ -2106,16 +2133,22 @@ test('C13 锁定判定: 只有 env 命中才禁用等级，fallback 命中必须
   assert.ok(!/s\.level !== "fallback"/.test(codeOnly), '旧判定把 fallback 当压制源，提示文案在说谎')
 })
 
-test('C13 贡献声明: descriptors 只声明 snapshot 且走 strict codec', async () => {
+test('C13 贡献声明: descriptors 声明 snapshot / sessionMode / setSessionMode 且全部走 strict codec', async () => {
   const { calls, options } = await loadClientWithStubs({
     remoteNamespace: { snapshot: async () => ({ ok: true, value: { currentMode: 'lite', priority: { chain: [], effective: 'lite' } } }) },
   })
   const d = options.lastContribution.descriptors
-  assert.equal(d.length, 1, '只声明 snapshot 一个方法')
-  assert.equal(d[0].namespace, 'ponytail')
-  assert.equal(d[0].method, 'snapshot')
-  assert.equal(d[0].result.mode, 'strict', '网关 requireStrictCodec 只接受 strict（dsh-api-gateway/lib/client.js:2073）')
+  assert.deepEqual(d.map((item) => item.method), ['snapshot', 'sessionMode', 'setSessionMode'])
+  for (const item of d) {
+    assert.equal(item.namespace, 'ponytail')
+    assert.equal(item.result.mode, 'strict', '网关 requireStrictCodec 只接受 strict（dsh-api-gateway/lib/client.js:2073）')
+    for (const parameter of item.parameters) {
+      assert.equal(parameter.codec.mode, 'strict', '参数 codec 也必须声明 strict')
+    }
+  }
   assert.deepEqual(d[0].parameters, [], 'snapshot 无参')
+  assert.deepEqual(d[1].parameters.map((item) => item.wire), ['sessionId'])
+  assert.deepEqual(d[2].parameters.map((item) => item.wire), ['sessionId', 'mode'])
   assert.equal(calls.mount, 1)
 })
 test('C13 诊断降级: 部署没有 remote 服务时如实降级，不空转', async () => {
@@ -2449,7 +2482,7 @@ test('C15 页脚状态: 配置快照 unavailable 时显示专用文案，不谎�
 
 test('第24轮 #16: 配置快照未就绪时技能开关显示为未选中且禁用，ready 后恢复真实值', async () => {
   // 病根：disabled 取 `snapshot.value?.disabledSkills ?? []`，快照未就绪时 value 为 null，
-  // 六个技能全部显示为「开启」——禁用只阻止交互，不阻止这个假显示。
+  // 七个技能全部显示为「开启」——禁用只阻止交互，不阻止这个假显示。
   const collectSwitches = (node, out = []) => {
     if (node === null || typeof node !== 'object') return out
     if (Array.isArray(node)) { for (const child of node) collectSwitches(child, out); return out }
@@ -2464,8 +2497,8 @@ test('第24轮 #16: 配置快照未就绪时技能开关显示为未选中且禁
     configSnapshot: { status: 'loading', value: null, base: null, user: null, revision: 0, writable: false },
   })
   const loadingSwitches = collectSwitches(loading.tree)
-  assert.equal(loadingSwitches.length, 6, '六个技能各一个开关')
-  assert.deepEqual(loadingSwitches.map((s) => s.checked), [false, false, false, false, false, false],
+  assert.equal(loadingSwitches.length, 7, '七个技能各一个开关')
+  assert.deepEqual(loadingSwitches.map((s) => s.checked), [false, false, false, false, false, false, false],
     '快照未就绪时不得把「没读到」当成「没禁用」而显示为开启')
   assert.ok(loadingSwitches.every((s) => s.disabled === true), '快照未就绪时开关必须禁用')
 
@@ -2474,9 +2507,9 @@ test('第24轮 #16: 配置快照未就绪时技能开关显示为未选中且禁
     configSnapshot: { status: 'ready', value: { disabledSkills: ['ponytail-review'] }, base: {}, user: {}, revision: 1, writable: true },
   })
   const readySwitches = collectSwitches(ready.tree)
-  assert.equal(readySwitches.length, 6)
-  assert.equal(readySwitches.filter((s) => s.checked).length, 5, 'ready 时只有配置里禁用的那个技能显示为关闭')
-  assert.equal(readySwitches.at(-1).checked, false, 'ponytail-review 被禁用（SKILL_IDS 排序后位于末位）')
+  assert.equal(readySwitches.length, 7)
+  assert.equal(readySwitches.filter((s) => s.checked).length, 6, 'ready 时只有配置里禁用的那个技能显示为关闭')
+  assert.equal(readySwitches.filter((s) => !s.checked).length, 1, 'ready 时只有一个技能显示为关闭')
 })
 
 test('C14 locale: state.saved 渠道中立，不再指向 ponytail 目录', async () => {
@@ -2639,8 +2672,8 @@ test('C16 描述语言: Provider 按配置语言下发，缺省与非法值回�
   }
   const zhResult = await collect('zh')
   const enResult = await collect('en')
-  assert.equal(zhResult.candidates.length, 6)
-  assert.equal(enResult.candidates.length, 6)
+  assert.equal(zhResult.candidates.length, 7)
+  assert.equal(enResult.candidates.length, 7)
   const pick = (r) => r.candidates.find((c) => c.name === 'ponytail-review')
   assert.equal(pick(zhResult).description, zh['ponytail-review'],
     '配置 zh 时模型目录拿中文描述')
@@ -2668,7 +2701,7 @@ test('C16 描述语言: Config 字段无默认值且是 volatile（未配置与�
 })
 
 test('C16 描述语言: resolveSkillLang 纯函数真值表（zh/en 原样，其余一律 auto）', async () => {
-  const { resolveSkillLang } = await import('../lib/ponytail-config.js')
+  const { resolveSkillLang, resolveHostSkillLanguage } = await import('../lib/ponytail-config.js')
   assert.equal(resolveSkillLang(undefined), 'auto')
   assert.equal(resolveSkillLang('zh'), 'zh')
   assert.equal(resolveSkillLang('en'), 'en')
@@ -2678,10 +2711,18 @@ test('C16 描述语言: resolveSkillLang 纯函数真值表（zh/en 原样，其
   // 显式锁定英文会在下一个按类型直接传引用的调用者手里变成「跟随宿主」。
   assert.equal(resolveSkillLang({ get: () => 'en' }), 'en', 'volatile 引用必须解包，不得当成 auto')
   assert.equal(resolveSkillLang({ get: () => 'zh' }), 'zh')
+  assert.equal(resolveHostSkillLanguage(undefined, 'en-US'), 'en', '未配置时英文系统语言 → 英文')
+  assert.equal(resolveHostSkillLanguage(undefined, 'zh-CN'), 'zh', '未配置时中文系统语言 → 中文')
+  assert.equal(resolveHostSkillLanguage('zh-TW', 'en-US'), 'zh', '宿主显式中文优先于系统语言')
+  assert.equal(resolveHostSkillLanguage('en-GB', 'zh-CN'), 'en', '宿主显式英文优先于系统语言')
+  assert.equal(resolveHostSkillLanguage('fr', 'fr-FR'), 'en', '宿主其他语言按 DSH 回退到英文')
+  assert.equal(resolveHostSkillLanguage(undefined, 'ar-EG'), 'en', '不支持的系统语言按 DSH 回退到英文')
+  assert.equal(resolveHostSkillLanguage(undefined, undefined), 'en', '无 locale 信号时回退到英文')
 })
 
 test('C16 宿主语言跟随: 未配置时按 settings.describe 的 locale.preference 对齐，现读不缓存', async () => {
   const { apply } = await import('../lib/ponytail.js')
+  const { resolveHostSkillLanguage } = await import('../lib/ponytail-config.js')
   const { readSkillDescriptions } = await import('../lib/ponytail-remote.js')
   const zhTable = readSkillDescriptions('zh')
   const enTable = readSkillDescriptions('en')
@@ -2707,7 +2748,8 @@ test('C16 宿主语言跟随: 未配置时按 settings.describe 的 locale.prefe
     const list = Array.isArray(rows) ? rows : rows.candidates
     return list.find((c) => c.name === 'ponytail-review').description
   }
-  assert.equal(await pickDesc(), zhTable['ponytail-review'], '宿主未显式选语言 → 中文兜底')
+  const systemLang = resolveHostSkillLanguage(undefined, Intl.DateTimeFormat().resolvedOptions().locale)
+  assert.equal(await pickDesc(), (systemLang === 'zh' ? zhTable : enTable)['ponytail-review'], '宿主未显式选语言 → 跟随系统语言，其他语言回落英文')
   hostPref = 'en'
   assert.equal(await pickDesc(), enTable['ponytail-review'], '宿主显式 English 且本插件未配置 → 跟随为英文（现读不缓存）')
   hostPref = 'en-US'
@@ -2716,6 +2758,8 @@ test('C16 宿主语言跟随: 未配置时按 settings.describe 的 locale.prefe
   assert.equal(await pickDesc(), zhTable['ponytail-review'], 'BCP 47 中文变体 zh-CN 的主语言子标签是 zh → 中文')
   hostPref = 'zh'
   assert.equal(await pickDesc(), zhTable['ponytail-review'], '宿主切回中文 → 未配置语言跟随回中文')
+  hostPref = 'fr'
+  assert.equal(await pickDesc(), enTable['ponytail-review'], '宿主显式非中英语言 → 按 DSH 语言链回退英文')
   assert.equal(typeof handlers['app-boot/config-reload'], 'function', '必须监听 app-boot/config-reload（宿主语言变更后触发技能目录失效）')
   assert.doesNotThrow(() => handlers['app-boot/config-reload'](), 'config-reload 失效回调不得抛错')
   // 显式配置压过宿主：即便宿主是英文，显式 zh 也锁定为中文
@@ -2752,7 +2796,7 @@ test('C16 描述文件: 六项齐备、无中文混入英文表、长度在宿�
   for (const lang of ['zh', 'en']) {
     const table = readSkillDescriptions(lang)
     assert.ok(table, lang + ' 描述文件必须完整（缺项即视为不可读并回退）')
-    assert.equal(Object.keys(table).length, 6)
+    assert.equal(Object.keys(table).length, 7)
     for (const [id, desc] of Object.entries(table)) {
       assert.ok(desc.length > 0, id + ' 的 ' + lang + ' 描述不得为空')
       // 官方 dsh-tool-skill 的 catalogDescriptionMaxLength 默认 500（lib/index.js:52），
@@ -6348,7 +6392,7 @@ test('第35轮 #14: providerName/skillDir 脏值不抛错，apply 回退包内 s
     assert.equal(sections.length, 1, '提示词段仍必须注册')
     const text = sections[0].text()
     assert.ok(text.includes('PONYTAIL active - level: full'), '仍应正常渲染等级头')
-    assert.ok(text.includes('## The ladder'), 'skillDir 必须回退到包内 skills 目录（否则读不到 SKILL.md）')
+    assert.ok(text.includes('## The smallest complete change'), 'skillDir 必须回退到包内 skills 目录（否则读不到 SKILL.md）')
   } finally {
     if (savedHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = savedHome
@@ -7653,7 +7697,7 @@ test('B-R3 #04a: 描述文件不可读时 Provider list/get 与面板同源回�
       { skillDir: dir, getDescriptionLang: () => 'zh', readDescriptions: () => null },
     )
     const list = await provider.list({})
-    assert.equal(list.length, 6)
+    assert.equal(list.length, 7)
     const panel = readSkillMeta('zh', () => null)
     for (const candidate of list) {
       assert.equal(candidate.description, FALLBACK_DESCRIPTION.zh[candidate.name])
@@ -8277,6 +8321,303 @@ test('第41轮 #18: pendingNotices 有界（128），长驻宿主不随会话数
   assert.equal(confirmed, 128, '待确认表必须受 128 上限约束（无上限的旧实现为 200）')
   assert.notEqual(state.getSession('sess-bound-0').lastEmittedMode, 'ultra', '最旧的通知已被淘汰')
   assert.equal(state.getSession('sess-bound-199').lastEmittedMode, 'ultra', '最新的通知仍在表内')
+})
+
+test('dock: 会话工作条注册到 conversation.input.dock，档位/快捷动作/统计可交互', async () => {
+  const stateSlots = []
+  const refSlots = []
+  let hookCursor = 0
+  let effectQueue = []
+  const hookReact = {
+    useState(initial) {
+      const index = hookCursor++
+      if (!(index in stateSlots)) stateSlots[index] = typeof initial === 'function' ? initial() : initial
+      return [stateSlots[index], (next) => {
+        stateSlots[index] = typeof next === 'function' ? next(stateSlots[index]) : next
+      }]
+    },
+    useRef(initial) {
+      const index = hookCursor++
+      if (!(index in refSlots)) refSlots[index] = { current: typeof initial === 'function' ? initial() : initial }
+      return refSlots[index]
+    },
+    useEffect(fn) {
+      const index = hookCursor++
+      effectQueue.push({ index, fn })
+    },
+    useMemo(fn) {
+      hookCursor += 1
+      return fn()
+    },
+  }
+  const remoteCalls = []
+  let remoteMode = 'full'
+  const external = { running: false }
+  const remoteNamespace = {
+    snapshot: async () => ({ ok: true, value: { currentMode: 'full', priority: { chain: [], effective: 'full' } } }),
+    sessionMode: async (sessionId) => {
+      remoteCalls.push(['sessionMode', sessionId])
+      return { ok: true, value: remoteMode }
+    },
+    setSessionMode: async (sessionId, mode) => {
+      remoteCalls.push(['setSessionMode', sessionId, mode])
+      remoteMode = mode
+      return { ok: true, value: mode }
+    },
+  }
+  const { readFile } = await import('node:fs/promises')
+  const en = JSON.parse(await readFile(new URL('../locale/en.json', import.meta.url), 'utf8'))
+  const translate = (key, params) => {
+    let value = typeof en[key] === 'string' ? en[key] : key
+    if (params) value = value.replace(/\{([^}]+)\}/g, (_, name) => params[name] != null ? String(params[name]) : '')
+    return value
+  }
+  const { calls } = await loadClientWithStubs({ remoteNamespace, react: hookReact, translate })
+  assert.ok(calls.dock, '必须注册 conversation.input.dock')
+  assert.equal(calls.dock.options.id, 'ponytail-qstrip')
+  assert.equal(calls.dock.options.order, 1000)
+  const face = calls.dock.options.inject()
+  assert.equal(face.remoteReady, true)
+  const Dock = calls.dock.component
+  const inputCalls = { drafts: [], submits: 0 }
+  const projections = {
+    sessionStats: { turns: 6, steps: 6, llmMs: 924000, toolMs: 0 },
+    tokenUsage: { uncachedInputTokens: 5000000, cacheReadTokens: 300000, cacheWriteTokens: 0, outputTokens: 0 },
+    commandCodeTurnCost: { 1: 0.60, 2: 0.65, 3: 0.60, 4: 0.70, 5: 0.65, 6: 0.65 },
+  }
+  const chatNodes = [{ kind: 'assistant', blocks: [{ kind: 'text', text: 'hello world' }] }]
+  const toolNode = (seq, name, args, output) => ({
+    kind: 'tool-call',
+    data: {
+      root: {
+        kind: 'tool-result',
+        seq,
+        time: seq * 1000,
+        callId: 'call-' + seq,
+        name,
+        args: {},
+        call: { name, argsRaw: JSON.stringify(args) },
+        callTime: seq * 1000 - 10,
+        content: output === undefined ? [] : [{ type: 'text', text: output }],
+        isError: false,
+        subCalls: [],
+      },
+    },
+  })
+  const baseProps = {
+    sessionId: 'session-dock',
+    session: { running: false },
+    input: { draft: '', phase: 'plain' },
+    inputActions: {
+      setDraft(text) { inputCalls.drafts.push(text) },
+      submit() { inputCalls.submits += 1 },
+    },
+    useProjection: (key) => projections[key],
+    useChat: (select) => select({ legacy: { nodes: chatNodes } }),
+    useSession: (select) => select({ running: external.running }),
+    remoteReady: face.remoteReady,
+    loadSessionMode: face.loadSessionMode,
+    setSessionMode: face.setSessionMode,
+  }
+  const render = (props) => {
+    hookCursor = 0
+    effectQueue = []
+    return { tree: Dock(props), effects: effectQueue.slice() }
+  }
+  const flushEffects = (rendered) => {
+    for (const effect of rendered.effects) effect.fn()
+  }
+  const textOf = (node) => {
+    if (node === null || node === undefined || node === false) return []
+    if (typeof node === 'string' || typeof node === 'number') return [String(node)]
+    if (Array.isArray(node)) return node.flatMap(textOf)
+    if (node.type === 'style') return []
+    return node.props ? textOf(node.props.children) : []
+  }
+  const find = (node, attr, value) => {
+    if (node === null || typeof node !== 'object') return null
+    if (Array.isArray(node)) {
+      for (const entry of node) {
+        const hit = find(entry, attr, value)
+        if (hit !== null) return hit
+      }
+      return null
+    }
+    if (node.props && node.props[attr] === value) return node
+    if (!node.props || node.type === 'style') return null
+    return find(node.props.children, attr, value)
+  }
+
+  const first = render(baseProps)
+  flushEffects(first)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const second = render(baseProps)
+  assert.ok(find(second.tree, 'data-view', 'compact'), '默认视图必须是紧凑工作条')
+  assert.equal(find(second.tree, 'data-mode', 'full'), null, '紧凑视图不显示四个档位按钮')
+  assert.equal(find(second.tree, 'data-action', 'copy'), null, '紧凑视图不显示复制按钮')
+  assert.equal(find(second.tree, 'data-action', 'compact'), null, '紧凑视图不显示收紧按钮')
+  for (const action of ['review', 'audit', 'board', 'details']) {
+    assert.ok(find(second.tree, 'data-action', action), '紧凑视图应显示 ' + action)
+  }
+  assert.equal(find(second.tree, 'data-stat', 'cost'), null, '紧凑视图不渲染展开统计区')
+  const compactText = textOf(second.tree)
+  for (const expected of ['$3.85', 'last $0.65', '15m 24s', '6 turns']) {
+    assert.ok(compactText.includes(expected), '紧凑统计应显示 ' + expected + '，实际：' + JSON.stringify(compactText))
+  }
+  assert.ok(!compactText.includes('5.3M'), '紧凑视图隐藏 token 明细')
+  assert.deepEqual(remoteCalls, [['sessionMode', 'session-dock']])
+
+  find(second.tree, 'data-action', 'details').props.onClick()
+  const third = render(baseProps)
+  assert.ok(find(third.tree, 'data-view', 'expanded'), 'Details 展开完整工作条')
+  const text = textOf(third.tree)
+  for (const expected of ['$3.85', 'last $0.65 · ø $0.64', '5.3M', '15m 24s', '6 turns', 'ø 2m 34s / turn']) {
+    assert.ok(text.includes(expected), 'dock 统计应显示 ' + expected + '，实际：' + JSON.stringify(text))
+  }
+  assert.equal(find(third.tree, 'data-stat', 'tests'), null, '没有测试结果时不显示 tests 栏')
+  assert.ok(!text.includes('tests') && !text.includes('no tests yet'), '无测试时不渲染 tests 文案')
+  assert.equal(find(third.tree, 'data-mode', 'full').props['aria-pressed'], true, '当前会话档位应高亮')
+
+  find(third.tree, 'data-mode', 'lite').props.onClick()
+  assert.deepEqual(inputCalls, { drafts: ['/ponytail lite'], submits: 1 }, '点击档位应提交 /ponytail 命令')
+  assert.equal(remoteCalls.some((call) => call[0] === 'setSessionMode'), false, '点击档位不得绕过 Ponytail 命令直改状态')
+  remoteMode = 'lite'
+  const modeRefresh = render(baseProps)
+  flushEffects(modeRefresh)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const fourth = render(baseProps)
+  assert.equal(find(fourth.tree, 'data-mode', 'lite').props['aria-pressed'], true, 'Ponytail 命令生效后高亮新档位')
+  assert.equal(find(fourth.tree, 'data-mode', 'full').props['aria-pressed'], false)
+  assert.ok(remoteCalls.filter((call) => call[0] === 'sessionMode').length >= 2)
+
+  find(fourth.tree, 'data-action', 'review').props.onClick()
+  assert.deepEqual(inputCalls, { drafts: ['/ponytail lite', '/ponytail-review'], submits: 2 }, '空闲且无草稿时快捷动作直接运行')
+
+  const clipboard = { text: null }
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { clipboard: { writeText: async (value) => { clipboard.text = value } } },
+  })
+  try {
+    find(fourth.tree, 'data-action', 'copy').props.onClick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  } finally {
+    if (descriptor === undefined) delete globalThis.navigator
+    else Object.defineProperty(globalThis, 'navigator', descriptor)
+  }
+  assert.equal(clipboard.text, 'hello world', 'Copy 复制最后一条助手回复')
+  const fifth = render(baseProps)
+  assert.ok(textOf(fifth.tree).includes('Copied the last reply'), '复制成功后给出状态反馈')
+
+  find(fifth.tree, 'data-action', 'compact').props.onClick()
+  const sixth = render(baseProps)
+  assert.ok(find(sixth.tree, 'data-view', 'compact'), 'Compact 收紧为紧凑视图')
+  assert.equal(find(sixth.tree, 'data-mode', 'full'), null)
+  assert.deepEqual(inputCalls, { drafts: ['/ponytail lite', '/ponytail-review'], submits: 2 }, '收紧视图不发送 /compact 或改动输入')
+
+  const blocked = render({ ...baseProps, input: { draft: 'half-written prompt', phase: 'plain' } })
+  assert.equal(find(blocked.tree, 'data-action', 'review').props.disabled, true, '有草稿时不得静默覆盖')
+  const clearHint = 'Send or clear your draft and attachments before running a quick action'
+  assert.equal(find(blocked.tree, 'data-action', 'review').props.title, clearHint)
+  assert.ok(!textOf(blocked.tree).includes(clearHint), '不再显示独立提示文案')
+  assert.notEqual(find(blocked.tree, 'data-action', 'details').props.disabled, true, 'Details 不受草稿阻塞')
+  find(blocked.tree, 'data-action', 'details').props.onClick()
+  const blockedExpanded = render({ ...baseProps, input: { draft: 'half-written prompt', phase: 'plain' } })
+  assert.ok(!textOf(blockedExpanded.tree).includes(clearHint), '展开视图也不显示提示行，输入时高度不变')
+  assert.equal(find(blockedExpanded.tree, 'data-action', 'copy').props.disabled, false, 'Copy 不依赖草稿状态')
+  assert.equal(find(blockedExpanded.tree, 'data-mode', 'full').props.disabled, true, '有草稿时档位按钮也不得覆盖输入')
+  assert.equal(find(blockedExpanded.tree, 'data-mode', 'full').props.title, clearHint)
+
+  const attached = render({ ...baseProps, input: { draft: '', attachmentIds: ['file-1'], phase: 'plain' } })
+  assert.equal(find(attached.tree, 'data-action', 'review').props.disabled, true, '只有附件没有文字时也不得替换并提交')
+  assert.ok(!textOf(attached.tree).includes(clearHint))
+
+  remoteMode = 'ultra'
+  external.running = true
+  const externalRender = render(baseProps)
+  flushEffects(externalRender)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const refreshed = render(baseProps)
+  assert.equal(find(refreshed.tree, 'data-mode', 'ultra').props['aria-pressed'], true, '会话活动后刷新非 dock 入口改掉的档位')
+  assert.ok(remoteCalls.filter((call) => call[0] === 'sessionMode').length >= 2)
+
+  chatNodes.push(
+    toolNode(10, 'apply_patch', { patch: '*** Begin Patch' }, 'Success'),
+    toolNode(20, 'bash', { command: 'pnpm test' }, [
+      'ℹ tests 10', 'ℹ pass 10', 'ℹ fail 0', 'ℹ skipped 0',
+      'ℹ tests 5', 'ℹ pass 4', 'ℹ fail 0', 'ℹ skipped 1',
+    ].join('\n')),
+  )
+  const testsPassed = render(baseProps)
+  const passedStat = find(testsPassed.tree, 'data-test-state', 'pass')
+  assert.ok(passedStat, '测试输出应汇总为通过状态')
+  assert.equal(passedStat.props['data-test-passed'], '14', '多段 Node 测试汇总 pass 数')
+  assert.equal(passedStat.props['data-test-failed'], '0')
+  assert.equal(passedStat.props['data-test-stale'], 'false')
+  assert.ok(textOf(passedStat).includes('14 passed'))
+  assert.ok(textOf(passedStat).includes('after last change'))
+  assert.ok(find(testsPassed.tree, 'data-test-value', 'pass'), '通过状态使用成功色类')
+
+  find(testsPassed.tree, 'data-action', 'compact').props.onClick()
+  const compactWithTests = render(baseProps)
+  const compactTestStat = find(compactWithTests.tree, 'data-compact-tests', 'pass')
+  assert.ok(compactTestStat && textOf(compactTestStat).includes('✓ 14 tests'), '紧凑视图用测试结果替代轮次')
+  find(compactWithTests.tree, 'data-action', 'details').props.onClick()
+  render(baseProps)
+
+  chatNodes.push(toolNode(30, 'apply_patch', { patch: '*** Begin Patch' }, 'Success'))
+  const testsStale = render(baseProps)
+  assert.equal(find(testsStale.tree, 'data-test-state', 'pass').props['data-test-stale'], 'true', '测试后再次改代码应标记过期')
+  assert.ok(textOf(testsStale.tree).includes('rerun after changes'))
+  assert.ok(find(testsStale.tree, 'data-test-value', 'stale'), '过期状态使用警示色类')
+
+  chatNodes.push(toolNode(40, 'bash', { command: 'node scripts/behavior.test.mjs' }, 'ℹ tests 15\nℹ pass 14\nℹ fail 1\nℹ skipped 0\n'))
+  const testsFailed = render(baseProps)
+  const failedStat = find(testsFailed.tree, 'data-test-state', 'fail')
+  assert.ok(failedStat, '失败的测试运行应显示失败状态')
+  assert.equal(failedStat.props['data-test-passed'], '14')
+  assert.equal(failedStat.props['data-test-failed'], '1')
+  assert.equal(failedStat.props['data-test-stale'], 'false')
+  assert.ok(textOf(failedStat).includes('1 failed'))
+  assert.ok(find(testsFailed.tree, 'data-test-value', 'fail'), '失败状态使用错误色类')
+
+  chatNodes.push(toolNode(50, 'bash', { command: 'pnpm test' }, 'Error: transform failed\n[exit code: 2]'))
+  const testsCrashed = render(baseProps)
+  assert.equal(find(testsCrashed.tree, 'data-test-state', 'fail').props['data-test-passed'], '0')
+  assert.equal(find(testsCrashed.tree, 'data-test-state', 'fail').props['data-test-failed'], '1', '无测试摘要但非零退出的测试命令按失败处理')
+
+  // Provider-native CommandCode projection is absent: direct DeepSeek/OpenCode
+  // sessions price their token buckets with the built-in fallback table.
+  chatNodes.push(
+    { kind: 'assistant', turn: 5, usage: { inputTokens: 100000, cacheReadTokens: 0, outputTokens: 100000 }, blocks: [] },
+    { kind: 'assistant', turn: 6, usage: { inputTokens: 100000, cacheReadTokens: 0, outputTokens: 200000 }, blocks: [] },
+  )
+  projections.commandCodeTurnCost = null
+  projections.modelSelection = { lastUsed: { provider: 'deepseek-official', model: 'deepseek-flash' } }
+  projections.tokenUsage = { uncachedInputTokens: 1000000, cacheReadTokens: 2000000, cacheWriteTokens: 0, outputTokens: 500000 }
+  const deepseekFallback = render(baseProps)
+  const deepseekCost = find(deepseekFallback.tree, 'data-stat', 'cost')
+  assert.ok(deepseekCost, '直连 DeepSeek API 无 CommandCode 投影时仍显示费用')
+  assert.ok(textOf(deepseekCost).includes('$0.46'), '输入/缓存/输出桶按 DeepSeek 费率计价')
+  assert.ok(textOf(deepseekCost).includes('last $0.14 · ø $0.08'), '直连 DeepSeek 的最近一轮与平均费用由 token 投影推算')
+
+  projections.modelSelection = { lastUsed: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' } }
+  projections.tokenUsage = { uncachedInputTokens: 1000000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 1000000 }
+  const opencodeFallback = render(baseProps)
+  assert.ok(textOf(find(opencodeFallback.tree, 'data-stat', 'cost')).includes('$0.75'), 'OpenCode Go 按内置费率回退计价')
+
+  projections.modelSelection = { lastUsed: { provider: 'deepseek-official', model: 'unknown-model' } }
+  const unpricedFallback = render(baseProps)
+  assert.equal(find(unpricedFallback.tree, 'data-stat', 'cost'), null, '未知模型无价格时隐藏费用区')
+
+  projections.commandCodeTurnCost = { 1: 99 }
+  projections.modelSelection = { lastUsed: { provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash-fast' } }
+  projections.tokenUsage = { uncachedInputTokens: 1000000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 }
+  const genericFirst = render(baseProps)
+  const genericCostText = textOf(find(genericFirst.tree, 'data-stat', 'cost'))
+  assert.ok(genericCostText.includes('$0.16'), '内置统一费率为所有 provider 的首选计价路径')
+  assert.ok(!genericCostText.includes('$99'), 'CommandCode 投影只在费率表未覆盖时兜底')
 })
 
 test('C-R3 #04: verify locale 正向消费键契约独立于当前字典，双册同删必红', async () => {
