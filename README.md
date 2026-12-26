@@ -13,7 +13,7 @@
   <em>The best code is the code you never wrote.</em>
 </p>
 
-A DeepSeek Harness (DSH) port of [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), maintained independently (ADR-0010). Injects the smallest-complete-change prompt directly into system prompts, provides 7 specialized skills, and registers zero tools.
+A DeepSeek Harness (DSH) port of [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), maintained independently (ADR-0010). Injects the 7-rung ladder directly into system prompts, provides 7 specialized skills, and registers zero tools.
 
 ## What it is
 
@@ -51,15 +51,6 @@ stop ponytail        Equivalent to off (exact match)
 Persisted defaults accept `off`, `lite`, `full`, and `ultra`. `review` is a temporary pointer mode triggered by `/ponytail-review` and is not stored as a default or session baseline. Bare `/ponytail` only reports the current level; `stop ponytail` and `/ponytail off` switch the current session off.
 
 Intensity levels reset on each new session according to `env > Profile patch > fallback full`. Therefore, `/ponytail <level>` is session-scoped. To persist across restarts and new sessions, use `/ponytail default <level>`. `PONYTAIL_DEFAULT_MODE` is captured once when the plugin is applied; changing or removing it at runtime takes effect after the profile is reloaded or the host restarted. Profile patch values are read live when the settings service reports changes.
-
-### Composer dock strip
-
-The plugin adds a strip above the composer (`conversation.input.dock`, id `ponytail-qstrip`). It starts in the one-row compact view and expands on demand:
-
-- **Compact** is the default view: the current session level, cost total with last-turn (or average) cost, agent time, turn count, and **Review / Audit / Board / Details** on one row. **Details** expands the strip.
-- The expanded view exposes **off / lite / full / ultra**. Clicking one submits `/ponytail <mode>` as a normal user command in the current session, matching Ponytail's Claude Code band: the switch stays visible in the conversation and Ponytail's own command handler remains the single source of logic. `ctx.remote.ponytail.sessionMode` is only used to read the active level; the profile-wide default stays under the settings panel. **Copy** copies the last assistant reply. **Review**, **Audit**, and **Board** run `/ponytail-review`, `/ponytail-audit`, and `/ponytail-gain` when the composer is empty and idle. Mode and quick-action buttons are disabled while a draft or attachments exist or a turn is running, so a click never discards input; the reason remains available as each button's tooltip, with no extra hint line to shift the layout. **Compact** collapses the strip and never sends `/compact` or changes composer input.
-- **tokens** and **agent time** come from the `tokenUsage` and `sessionStats` session projections; agent time is model plus tool wall time, averaged per completed turn. **cost**, its sparkline, and the compact cost readings price provider-reported token buckets using built-in published USD rates as the primary path for all providers (direct DeepSeek API, OpenCode, CommandCode, and other listed models). A provider-native `commandCodeTurnCost` projection is used only when a model is missing from the rate table. The sparkline uses per-turn assistant usage for the latest 24 priced turns. Cost stays hidden when neither a known rate nor a native projection exists. No separate cost plugin is required.
-- **tests** reads the latest completed shell test run in the conversation (Node's test runner, Vitest, Jest, pytest, Cargo, Go, dotnet, and Mocha summaries). Passing counts are green, failures or non-zero exits are red, and a later file-editing tool call marks the result stale until tests are run again. The column is hidden until a test run exists; once one does, the compact strip shows its pass/fail chip in place of the turn count.
 
 ### Zero Cache Miss Architecture
 

@@ -10,7 +10,27 @@
 
 ## [Unreleased]
 
+## [5.8.1] - 2026-12-26
+
+### Removed
+
+- **移除 composer dock 输入区工作条 UI**：本插件定位为隐形的提示词与技能增强，不新增常驻可见界面；composer dock 不符合极简与隐形原则，整项删除。
+  移除 `src/client-dock.js`、`src/client-dock.css`、`conversation.input.dock`（id `ponytail-qstrip`）插槽注册、`docs/screenshots/dock-*.png` 与两版 README 的 dock 章节；
+  同时删除只服务于它的 `sessionMode` / `setSessionMode` 远程方法、`@deepseek-ai/dsh-client-ui-conversation` 客户端 inject、42 个 `dock.*` locale 键，以及 dock 专用测试与校验白名单。
+
+### Changed
+
+- **保留并归功于 PR #12（作者 [@waelabdrabbo](https://github.com/waelabdrabbo)）**：保留 PR #12 同步的上游 `DietrichGebert/ponytail 5.4.0` 技能正文与元数据、新增的 `ponytail-task-to-pr` 技能（仅显式调用、默认启用）与自动描述语言按宿主偏好/系统 locale 解析并回落英文的修正；
+  合并自 [PR #12](https://github.com/Wenaixi/dsh-ponytail/pull/12)，移除的 composer dock 属于该 PR 的本地 UI 实现，不属于上游技能正文。
+- **恢复产品定位文案**：`package.json` 与两版 README 恢复“7-rung ladder / 七阶梯子”表述，技能数保持 7 个。
+- **兼容基线保持不变**：沿用 `engines.dsh >=0.4.0-alpha.1 <=0.4.99`（只支持 DSH 0.4 线）与
+  `engines.node ^24.22.3 || >=26.13.1`；devDependencies 保持 `@deepseek-ai/cordis@4.2.2-alpha.4`（`~4.2.2-alpha.4`）、
+  `@deepseek-ai/dsh-skill@0.4.0-alpha.1`、`@deepseek-ai/dsh-typert-protocol@0.4.0-alpha.1`、
+  `@deepseek-ai/schemastery@3.20.2-alpha.4`（`~3.20.2-alpha.4`）。
+
 ## [5.8.0] - 2026-12-26
+
+合并自 [PR #12](https://github.com/Wenaixi/dsh-ponytail/pull/12)（作者 [@waelabdrabbo](https://github.com/waelabdrabbo)）；该版本误随合并带入的 composer dock UI 已在 [5.8.1] 依极简/隐形原则移除，保留上游技能同步与 locale 修正。
 
 ### Added
 
@@ -661,7 +681,8 @@
 
 - 首个 DSH 移植版本：单一插件包，`dsh.bundle.patch` 挂载，`PONYTAIL_DEFAULT_MODE` 三级回退且 `review` 不可作默认，全部文案中文化，触发词兼容中英文。
 
-[Unreleased]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.8.0...HEAD
+[Unreleased]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.8.1...HEAD
+[5.8.1]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.8.0...v5.8.1
 [5.8.0]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.7.0...v5.8.0
 [5.7.0]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.14...v5.7.0
 [5.6.14]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.13...v5.6.14
