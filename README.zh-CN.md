@@ -13,7 +13,7 @@
   <em>最好的代码就是你从未写过的代码。</em>
 </p>
 
-这是 [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) 的 DeepSeek Harness（DSH）移植版，由我们独立维护（ADR-0010）。它把「最小完整改动」提示词直接写进系统提示词，附带 7 个专项技能，不注册任何 tool。
+这是 [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) 的 DeepSeek Harness（DSH）移植版，由我们独立维护（ADR-0010）。它把七阶梯子直接写进系统提示词，附带 7 个专项技能，不注册任何 tool。
 
 ## 它是什么
 
@@ -51,15 +51,6 @@ stop ponytail        同 off，整句匹配
 可持久化的默认档只接受 `off`、`lite`、`full`、`ultra`。`review` 是由 `/ponytail-review` 触发的临时指针模式，不会写入默认档或会话基线。裸 `/ponytail` 只报告当前等级；`stop ponytail` 与 `/ponytail off` 关闭当前会话的注入。
 
 每次新会话启动时，强度会按 `env > Profile 补丁 > 内置兜底 full` 这条链重新确定，所以 `/ponytail <档>` 只在当前会话里有效。想让设置在重启和新会话之后依然保留，请用 `/ponytail default <档>`。`PONYTAIL_DEFAULT_MODE` 在插件 `apply` 时捕获一次，运行期修改或删除要等 profile 重载或宿主重启后才生效；profile 补丁值在 settings 服务报告变化时实时读取。
-
-### 输入区常驻工作条
-
-插件在输入框上方增加一条工作条（`conversation.input.dock`，id 为 `ponytail-qstrip`）。默认是单行紧凑视图，可按需展开：
-
-- **紧凑**是默认视图：单行显示当前会话档位、费用总额与上次（或平均）费用、Agent 用时、轮次数，以及 **审查 / 审计 / 看板 / 详情**。点 **详情** 展开工作条。
-- 展开视图提供 **off / lite / full / ultra** 四档。点击档位会像普通用户一样在当前会话提交 `/ponytail <mode>`，与 Ponytail 的 Claude Code band 一致：切换过程留在对话里，并且仍由 Ponytail 自己的命令处理器作为唯一逻辑来源。`ctx.remote.ponytail.sessionMode` 只用于读取当前档位；全局默认档仍由配置面板管理。**复制**复制最后一条助手回复。**审查 / 审计 / 看板** 在输入框为空且空闲时分别运行 `/ponytail-review`、`/ponytail-audit`、`/ponytail-gain`。有草稿、附件或正在运行时档位与快捷操作按钮都会禁用，点击不会覆盖输入；禁用原因保留在各按钮的 tooltip 里，不再额外显示提示行，也不会挤动布局。**压缩**只收起为紧凑视图，不会发送 `/compact`，也不会改动输入框。
-- **Token** 与 **Agent 用时** 来自 `tokenUsage`、`sessionStats` 会话投影；Agent 用时是模型与工具实际耗时之和，并按已完成轮次取平均。**费用**、迷你趋势图及紧凑视图里的费用读数以内置公开美元费率为所有 provider 的首选计价路径（直连 DeepSeek API、OpenCode、CommandCode 及其他已收录模型），按提供方上报的 token 桶计价；仅当模型不在费率表内时，才回退使用提供方原生的 `commandCodeTurnCost` 投影。趋势图使用各轮 assistant 用量绘制最近 24 个已计价轮次。既无已知费率、也无原生投影时费用区自动隐藏，无需额外安装费用插件。
-- **测试** 读取当前对话里最近一次已完成的 Shell 测试运行摘要（支持 Node test runner、Vitest、Jest、pytest、Cargo、Go、dotnet、Mocha）。通过数显示为绿色，失败或非零退出显示为红色；测试后若又有文件编辑工具执行，则提示需要重新运行。没有测试结果时该栏隐藏；存在测试结果时，紧凑视图用它替代轮次数。
 
 ### 零缓存破坏架构
 

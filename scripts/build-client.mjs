@@ -4,10 +4,6 @@ import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
 import { writeFile } from 'node:fs/promises'
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const CLIENT_DOCK_SOURCE = readFileSync(resolve(ROOT, 'src', 'client-dock.js'), 'utf8')
-const CLIENT_DOCK_CSS = readFileSync(resolve(ROOT, 'src', 'client-dock.css'), 'utf8')
-
 /**
  * 客户端产物生成器：把 Browser 半侧写成 DSH Client Runner 可加载的 CJS factory。
  *
@@ -81,9 +77,6 @@ const content = `window.__ModuleLoader__.load({
       }
       return typeof s === "string" ? s : key;
     };
-
-    ${CLIENT_DOCK_SOURCE}
-    var PonytailDock = createPonytailDock(React, e, function () { return t; }, ${JSON.stringify(CLIENT_DOCK_CSS)});
 
     // 只做布局，不定义视觉：颜色与形状一律交给 DSH 官方组件与 CSS 变量
     const L = {
@@ -429,37 +422,30 @@ const content = `window.__ModuleLoader__.load({
      * 解码走 result.decode，缺省即原样透传（同文件 1801 行）——但契约不能因此写错，
      * 旧写法 create: function (value) { return value } 是值恒等函数，形状不符。
      */
-    // rc.4 契约：create 是零参工厂，返回只要求 parse 的 TypertSchema。
-    function remoteCodec(typeSymbol) {
-      return {
-        mode: "strict",
-        typeSymbol: typeSymbol,
-        create: function () {
-          return { parse: function (value) { return value; } };
-        },
-      };
-    }
-    function remoteParameter(name) {
-      return { name: name, wire: name, source: "json", codec: remoteCodec("string") };
-    }
-    function remoteDescriptor(method, parameters, typeSymbol) {
-      return {
-        id: "${PACKAGE_NAME}#ponytailRemote/" + method,
-        service: "ponytailRemote",
-        namespace: "ponytail",
-        method: method,
-        invocation: { kind: "direct" },
-        parameters: parameters,
-        result: remoteCodec(typeSymbol),
-        sourceLocation: { file: "src/ponytail-remote.ts", line: 1, column: 1 },
-      };
-    }
     var PONYTAIL_REMOTE = {
       package: "${PACKAGE_NAME}",
       descriptors: [
-        remoteDescriptor("snapshot", [], "${PACKAGE_NAME}/types#PonytailSnapshot"),
-        remoteDescriptor("sessionMode", [remoteParameter("sessionId")], "string"),
-        remoteDescriptor("setSessionMode", [remoteParameter("sessionId"), remoteParameter("mode")], "string"),
+        {
+          id: "${PACKAGE_NAME}#ponytailRemote/snapshot",
+          service: "ponytailRemote",
+          namespace: "ponytail",
+          method: "snapshot",
+          invocation: { kind: "direct" },
+          parameters: [],
+          result: {
+            mode: "strict",
+            typeSymbol: "${PACKAGE_NAME}/types#PonytailSnapshot",
+            // rc.4 契约：create 是零参工厂，返回只要求 parse 的 TypertSchema。
+            create: function () {
+              return { parse: function (value) { return value; } };
+            },
+          },
+          sourceLocation: {
+            file: "src/ponytail-remote.ts",
+            line: 1,
+            column: 1,
+          },
+        },
       ],
     };
     /** 挂载失败时的快照 store：面板按 status 降级为不显示该段。 */
@@ -513,20 +499,6 @@ const content = `window.__ModuleLoader__.load({
       store.reload = load;
       store.dispose = function () {};
       return store;
-    }
-
-    function callRemote(ctx, method, args) {
-      var namespace = ctx.get("remote.ponytail");
-      if (namespace === undefined || namespace === null || typeof namespace[method] !== "function") {
-        return Promise.reject(new Error("remote.ponytail." + method + " unavailable"));
-      }
-      return Promise.resolve(namespace[method].apply(namespace, args)).then(function (response) {
-        if (response && response.ok === true) return response.value;
-        var message = response && response.error && response.error.message
-          ? response.error.message
-          : method + " failed";
-        throw new Error(message);
-      });
     }
 
     function PonytailConfigPanel(props) {
@@ -861,24 +833,6 @@ const content = `window.__ModuleLoader__.load({
           });
         });
       }, "ponytail: config card");
-
-      // 会话输入区上方的常驻工作条：档位切换走同一 ponytail 远端（按会话生效），
-      // 快捷动作复用输入区的官方提交通道，统计读会话投影。
-      var dockFace = function () {
-        return {
-          remoteReady: mounted !== null,
-          loadSessionMode: function (sessionId) { return callRemote(ctx, "sessionMode", [sessionId]); },
-          setSessionMode: function (sessionId, mode) { return callRemote(ctx, "setSessionMode", [sessionId, mode]); },
-        };
-      };
-      ctx.effect(function () {
-        return ctx.slots.inject("conversation.input.dock", function () {
-          return ctx.slots.register(
-            { name: "conversation.input.dock", id: "ponytail-qstrip", order: 1000, locale: NS, inject: dockFace },
-            PonytailDock
-          );
-        });
-      }, "ponytail: composer dock");
     }
 
     exports.apply = apply;
