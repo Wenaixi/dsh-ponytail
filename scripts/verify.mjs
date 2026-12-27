@@ -355,7 +355,7 @@ if (clientArtifact.includes('import.meta') || clientArtifact.includes('process.'
 // 出现「懒人模式本体」等硬编码短摘要即失败（防漂移回潮）。
 // 客户端构建脚本不得出现硬编码技能描述（描述经 remote 快照下发，按配置语言取）。
 // 接线门禁必须对「去注释后的代码」断言：旧正则只能命中文档注释，
-// 真实接线（ctx.configForms.get("ponytail") / ctx.get("remote." + ns)）回归时门禁仍会 PASS。
+// 真实接线（ctx.configForms.get("ponytail") / ctx.get("remote:" + ns)）回归时门禁仍会 PASS。
 const clientDrift = clientCode.match(/懒人模式本体|过度设计评审|全仓过度设计审计|债务台账收割|收益看板：展示[^，。]*|速查卡：模式/)
 if (clientDrift) {
   console.error(`[verify] FAIL: build-client.mjs 出现硬编码技能描述（必须由 remote 快照下发）：${clientDrift[0]}`)
@@ -392,7 +392,8 @@ const officialConfigChecks = [
   ['客户端经 configForms.get 读取官方配置', /ctx\.configForms\.get\(["']ponytail["']\)/.test(clientCode)],
   ['客户端经 whileServed 跟随命名空间', /configForms\.whileServed\(\s*\[\s*['"]ponytail['"]/.test(clientCode)],
   ['客户端注入 configForms 服务', /exports\.inject\s*=\s*\[[^\]]*["']configForms["']/.test(clientCode)],
-  ['客户端经 remote 读取只读推导值', /ctx\.get\(["']remote\./.test(clientCode)],
+  ['客户端经 remote 关联键读取只读推导值', /ctx\.get\(["']remote:/.test(clientCode)],
+  ['客户端不再使用旧版 remote. 关联键', !/ctx\.get\(["']remote\./.test(clientCode)],
   ['客户端不再请求自制 HTTP 端点', !/\/api\/plugins\/ponytail/.test(clientCode)],
 ]
 const failedOfficial = officialConfigChecks.filter(([, pass]) => !pass).map(([name]) => name)

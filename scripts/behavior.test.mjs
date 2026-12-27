@@ -1695,7 +1695,7 @@ test('C12 客户端产物: apply 只经官方通道接线，不发任何 HTTP �
                 return d
               },
             },
-            get: (key) => (key === 'remote.ponytail' ? facade : undefined),
+            get: (key) => (key === 'remote:ponytail' ? facade : undefined),
           }
           globalThis.fetch = (...args) => { calls.http.push(String(args[0])); throw new Error('HTTP must not be used') }
           void mod.apply(ctx)
@@ -1829,7 +1829,7 @@ test('C12b 客户端产物: apply→dispose→apply 生命周期成对，活跃�
         },
       },
       remote: { $mount: async () => hold('remote') },
-      get: (key) => (key === 'remote.ponytail'
+      get: (key) => (key === 'remote:ponytail'
         ? { snapshot: async () => ({ ok: true, value: { currentMode: 'lite', priority: { chain: [], effective: 'lite' } } }) }
         : undefined),
     }
@@ -2044,8 +2044,8 @@ async function loadClientWithStubs(options = {}) {
           },
         },
         get: (key) => {
-          if (key === 'remote.ponytail') calls.get += 1
-          return key === 'remote.ponytail' && mounted ? options.remoteNamespace : undefined
+          if (key === 'remote:ponytail') calls.get += 1
+          return key === 'remote:ponytail' && mounted ? options.remoteNamespace : undefined
         },
       })
       // 回归锁（第 19 轮 #15）：这里必须推进外层 pending。曾有一个同名局部空数组
@@ -3819,7 +3819,7 @@ test('C35 拓扑解耦与会话提取: resolveSessionId 多通道统一解析与
   assert.equal(resolveSessionId({ session: {} }), undefined)
 })
 
-test('C36 宿主版本兼容性判定: engines.dsh 只覆盖 0.4.0 整条线（>=0.4.0-alpha.1 <=0.4.99）', async () => {
+test('C36 宿主版本兼容性判定: engines.dsh 覆盖 DSH 0.4.0-rc.1 起的 0.4.x（>=0.4.0-rc.1 <=0.4.99）', async () => {
   const { readFile } = await import('node:fs/promises')
   const { resolve, dirname } = await import('node:path')
   const { fileURLToPath } = await import('node:url')
@@ -3830,13 +3830,12 @@ test('C36 宿主版本兼容性判定: engines.dsh 只覆盖 0.4.0 整条线（>
   // 1. 验证 package.json 中关键字段存在
   assert.ok(pkg.engines?.dsh, 'package.json 必须显式声明 engines.dsh')
   const dshRange = pkg.engines.dsh
-  // 下界 >=0.4.0-alpha.1：放行 0.4.0 整条预发布线（alpha/rc）到正式版 0.4.0，
-  // 拒绝 0.4.0-alpha.1 之前的版本与旧 0.3 线。字面写 >=0.4.0 在宿主 includePrerelease
-  // 判定下会拒掉当前发布的 0.4.0-alpha.1（实测 satisfies('0.4.0-alpha.1','>=0.4.0',includePrerelease)=false）。
-  // 上界 <=0.4.99：放行 0.4.x 全部补丁，拒绝 0.5.0；旧 0.3 兼容已移除。
+  // 下界 >=0.4.0-rc.1：支持当前运行的 0.4.0-rc.1 到正式版 0.4.0 及后续 0.4.x；
+  // 更早的 0.4 alpha 未经本版本验证，旧 0.3 线同样不再支持。
+  // 上界 <=0.4.99：放行 0.4.x 全部补丁，拒绝 0.5.0。
   const bound = dshRange.match(/^>=([^\s]+)\s+<=([^\s]+)$/)
   assert.ok(bound, `engines.dsh 必须是 ">=下限 <=上界" 形态，实际是 ${dshRange}`)
-  assert.equal(bound[1], '0.4.0-alpha.1', 'engines.dsh 下限必须为 0.4.0-alpha.1（放行 0.4.0 预发布线，拒更早版本）')
+  assert.equal(bound[1], '0.4.0-rc.1', 'engines.dsh 下限必须为 0.4.0-rc.1（放行 rc.1 及后续 0.4.x，拒更早版本）')
   assert.equal(bound[2], '0.4.99', 'engines.dsh 上界必须为 0.4.99（放行 0.4.x，拒 0.5.0）')
 
   // 2. 直接使用 node-semver 的 satisfies 判定：宿主 dsh-app-boot 用的就是它。
@@ -3844,13 +3843,13 @@ test('C36 宿主版本兼容性判定: engines.dsh 只覆盖 0.4.0 整条线（>
   //    而 node-semver 接受并忽略 build 段；边界分歧时测试结论会与宿主相反。
   const hostSatisfiesRange = (version, range) => satisfies(version, range, { includePrerelease: true })
 
-  // 3. 必须通过兼容断言的目标版本集合（新区间 >=0.4.0-alpha.1 <=0.4.99）
+  // 3. 必须通过兼容断言的目标版本集合（区间 >=0.4.0-rc.1 <=0.4.99）
   const compatibleVersions = [
-    '0.4.0-alpha.1',
-    '0.4.0-alpha.2',
     '0.4.0-rc.1',
+    '0.4.0-rc.2',
     '0.4.0',
     '0.4.0+build',
+    '0.4.1',
     '0.4.99',
   ]
 
@@ -3862,13 +3861,15 @@ test('C36 宿主版本兼容性判定: engines.dsh 只覆盖 0.4.0 整条线（>
     )
   }
 
-  // 4. 必须拦截的版本：旧 0.3 线、低于下界的预发布，以及高于 0.4.99 的版本
+  // 4. 必须拦截的版本：旧 0.3 线、低于 rc.1 的预发布，以及高于 0.4.99 的版本
   const incompatibleVersions = [
     '0.3.0-alpha.1',
     '0.3.0-rc.4',
     '0.3.0-rc.5',
     '0.3.0',
     '0.3.99',
+    '0.4.0-alpha.1',
+    '0.4.0-alpha.3',
     '0.4.0-0',
     '0.5.0-alpha.1',
     '0.5.0',
@@ -3885,14 +3886,19 @@ test('C36 宿主版本兼容性判定: engines.dsh 只覆盖 0.4.0 整条线（>
   // 4b. 边界与判别点的独立断言（任务要求的可失败检验）。
   // 单独列出而不只藏在集合里：集合改成员时不会静默弱化下面这几条。
   assert.equal(
-    hostSatisfiesRange('0.4.0-alpha.1', dshRange),
+    hostSatisfiesRange('0.4.0-rc.1', dshRange),
     true,
-    '0.4.0-alpha.1 必须判定兼容（带预发布下界才放行当前发布的 alpha.1）'
+    '0.4.0-rc.1 必须判定兼容（当前运行版本是内置下界）'
   )
   assert.equal(
-    hostSatisfiesRange('0.4.0-alpha.1', '>=0.4.0 <=0.4.99'),
+    hostSatisfiesRange('0.4.0-rc.1', '>=0.4.0 <=0.4.99'),
     false,
-    '字面下界 >=0.4.0 会误拒当前发布的 0.4.0-alpha.1'
+    '字面下界 >=0.4.0 会误拒当前发布的 0.4.0-rc.1'
+  )
+  assert.equal(
+    hostSatisfiesRange('0.4.0-alpha.3', dshRange),
+    false,
+    '未验证的 0.4.0-alpha.3 必须判定不兼容（低于 rc.1 下界）'
   )
   assert.equal(
     hostSatisfiesRange('0.4.0', dshRange),
@@ -3942,10 +3948,11 @@ test('C36 宿主版本兼容性判定: engines.dsh 只覆盖 0.4.0 整条线（>
   // 5. 校验 peerDependencies 协同抬到新代（与 engines 同代）
   const peerSkill = pkg.peerDependencies?.['@deepseek-ai/dsh-skill']
   const peerProtocol = pkg.peerDependencies?.['@deepseek-ai/dsh-typert-protocol']
-  assert.equal(peerSkill, '>=0.4.0-alpha.1 <=0.4.99')
-  assert.equal(peerProtocol, '>=0.4.0-alpha.1 <=0.4.99')
-  assert.equal(hostSatisfiesRange('0.4.0-alpha.1', peerSkill), true)
+  assert.equal(peerSkill, '>=0.4.0-rc.1 <=0.4.99')
+  assert.equal(peerProtocol, '>=0.4.0-rc.1 <=0.4.99')
+  assert.equal(hostSatisfiesRange('0.4.0-rc.1', peerSkill), true)
   assert.equal(hostSatisfiesRange('0.4.0', peerSkill), true)
+  assert.equal(hostSatisfiesRange('0.4.0-alpha.3', peerSkill), false)
   assert.equal(hostSatisfiesRange('0.3.0-rc.5', peerSkill), false)
 })
 

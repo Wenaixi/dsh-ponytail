@@ -481,7 +481,7 @@ const content = `window.__ModuleLoader__.load({
 
       var load = function () {
         var token = ++generation;
-        var ns = ctx.get("remote." + namespace);
+        var ns = ctx.get("remote:" + namespace);
         if (ns === undefined || ns === null || typeof ns[method] !== "function") {
           fail("missing");
           return;

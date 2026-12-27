@@ -10,6 +10,23 @@
 
 ## [Unreleased]
 
+## [5.9.0] - 2026-12-27
+
+### Changed
+
+- **DSH 兼容基线升级到 0.4.0-rc.1**：`engines.dsh` 由 `>=0.4.0-alpha.1 <=0.4.99` 改为
+  `>=0.4.0-rc.1 <=0.4.99`，支持当前运行的 `0.4.0-rc.1`、后续 0.4 预发布、正式版 `0.4.0`
+  与全部 0.4.x；未验证的较早 0.4 alpha 与旧 0.3 线不再满足声明。`engines.node` 保持
+  `^24.22.3 || >=26.13.1`。DSH 系 peerDependencies
+  同步收窄为 `>=0.4.0-rc.1 <=0.4.99`，Cordis 与 Schemastery 分别对齐到 `^4.3.0`、`^3.21.0`，
+  React 保持 `^19.3.1`。devDependencies 升到 `@deepseek-ai/cordis@4.3.0`（`~4.3.0`）、
+  `@deepseek-ai/dsh-skill@0.4.0-rc.1`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.1`、
+  `@deepseek-ai/schemastery@3.21.0`（`~3.21.0`）；锁文件保持 Cordis 与 Schemastery 各一份实装，
+  pnpm overrides 与 supply-chain 白名单同步到这批版本。
+- **Remote 关联键迁移到冒号形式**：浏览器侧从 `ctx.get("remote." + namespace)` 改为
+  `ctx.get("remote:" + namespace)`，与 DSH 0.4 的 Cordis 关联服务键一致；`ctx.remote.ponytail`
+  属性访问保持不变。行为测试夹具与静态接线门禁同步改查 `remote:ponytail`，并拒绝旧点号键回潮。
+
 ## [5.8.1] - 2026-12-26
 
 ### Removed
@@ -681,7 +698,8 @@
 
 - 首个 DSH 移植版本：单一插件包，`dsh.bundle.patch` 挂载，`PONYTAIL_DEFAULT_MODE` 三级回退且 `review` 不可作默认，全部文案中文化，触发词兼容中英文。
 
-[Unreleased]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.8.1...HEAD
+[Unreleased]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.9.0...HEAD
+[5.9.0]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.8.1...v5.9.0
 [5.8.1]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.8.0...v5.8.1
 [5.8.0]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.7.0...v5.8.0
 [5.7.0]: https://github.com/Wenaixi/dsh-ponytail/compare/v5.6.14...v5.7.0

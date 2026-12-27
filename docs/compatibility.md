@@ -9,6 +9,7 @@
 | `systemPrompt.section({name, order, text})` | `@deepseek-ai/dsh-system-prompt` | 注入提示词段落，返回 disposer | section 名在同层必须唯一 |
 | `skills/change` 事件 | 宿主 | 技能目录变更通知（emit 模式） | **不可在回调里反向调用 `control.invalidate()`**，会同步重入导致栈溢出 |
 | `loader/volatile-update` | `@deepseek-ai/cordis-plugin-loader` | 宿主把补丁新值就地写进进程引用后广播 | 不处理会导致 UI 改开关对模型侧无效 |
+| `ctx.get('remote:<namespace>')` | Cordis 关联服务键 | 浏览器侧读取已由 `ctx.remote.$mount()` 开通的 Remote 命名空间 | 0.4 起关联键使用冒号；旧的 `remote.<namespace>` 点号键只是宿主的临时兼容，后续会移除 |
 
 ## 二、disposer 必须被持有（重要）
 
@@ -57,11 +58,12 @@ effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} 
 
 宿主只读两处：`engines.dsh`（有则**独占判定**、peer 全旁路），否则只校验 `@deepseek-ai/dsh*` 前缀的 peer。`@deepseek-ai/cordis`、`@deepseek-ai/schemastery` 不参与判定。
 
-本插件声明 `engines.dsh: ">=0.4.0-alpha.1 <=0.4.99"`，因此判定只看这一条。
+本插件声明 `engines.dsh: ">=0.4.0-rc.1 <=0.4.99"`，因此判定只看这一条。
 
-下界用 `0.4.0-alpha.1` 而非字面 `0.4.0`：字面 `>=0.4.0` 在 `includePrerelease` 判定下会拒掉
-当前发布的预发布版本 `0.4.0-alpha.1`（实测 `satisfies('0.4.0-alpha.1','>=0.4.0',includePrerelease)=false`）；
-带预发布后缀放行 0.4.0 整条预发布线（alpha/rc）到正式版 `0.4.0`，但拒绝一切更早版本与旧 0.3 线。
+下界用 `0.4.0-rc.1` 而非字面 `0.4.0`：字面 `>=0.4.0` 在 `includePrerelease` 判定下会拒掉
+当前运行的预发布版本 `0.4.0-rc.1`（实测 `satisfies('0.4.0-rc.1','>=0.4.0',includePrerelease)=false`）；
+带预发布后缀放行 `0.4.0-rc.1`、后续 0.4 预发布、正式版 `0.4.0` 与全部 0.4.x 补丁，
+但拒绝未验证的 0.4 alpha 与旧 0.3 线。
 上界 `<=0.4.99` 放行 `0.4.x` 全部补丁、拒绝 `0.5.0`；旧 0.3 支持已移除，不再用钉死某个 rc
 的精确端点（宿主每发一个 rc 都要跟着抬端点的旧纪律随之退役）。
 

@@ -474,7 +474,7 @@ export function apply(ctx: Context, config: Config = {} as Config): void {
           mutate?: (...args: unknown[]) => unknown
         }
       }).settings
-      // 0.4.0-alpha.1 的 settings 服务必有 presentation 策略接口，直接登记禁用自动页。
+      // DSH 0.4 的 settings 服务提供 presentation 策略接口，直接登记禁用自动页。
       sctx.effect(
         () => settings.configure({ auto: false }, ctx.fiber),
         'ponytail: settings presentation',
